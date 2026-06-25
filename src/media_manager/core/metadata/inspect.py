@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import re
 
 from media_manager.constants import DATE_TAG_PRIORITY
 from media_manager.exiftool import read_exiftool_metadata, read_exiftool_metadata_batch
@@ -10,10 +11,19 @@ from .models import DateCandidate, FileInspection
 
 TIME_OUTPUT_FORMAT = "%Y-%m-%d %H:%M:%S"
 
+_OFFSET_SUFFIX_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
+_OFFSET_TAG_BY_DATE_TAG = {
+    "DateTimeOriginal": "OffsetTimeOriginal",
+    "SubSecDateTimeOriginal": "OffsetTimeOriginal",
+    "CreateDate": "OffsetTimeDigitized",
+    "SubSecCreateDate": "OffsetTimeDigitized",
+    "ModifyDate": "OffsetTime",
+}
+
 
 def _read_exiftool_metadata(file_path: Path, exiftool_path: Path | None = None):
     """Compatibility wrapper for legacy tests and monkeypatch hooks."""
-    return read_exiftool_metadata(file_path, exiftool_path=exiftool_path)
+    return read_exiftool_metadata(file_path, exiftool_path=exiftool_path, group_names=True)
 
 
 def _normalize_metadata_keys(metadata: dict[str, object]) -> dict[str, str]:
@@ -28,37 +38,91 @@ def _normalize_metadata_keys(metadata: dict[str, object]) -> dict[str, str]:
     return normalized
 
 
+def _short_tag_name(source_tag: str) -> str:
+    return source_tag.rsplit(":", 1)[-1]
+
+
+def _group_name(source_tag: str) -> str | None:
+    if ":" not in source_tag:
+        return None
+    return source_tag.rsplit(":", 1)[0]
+
+
+def _looks_offset_aware(value: str) -> bool:
+    return bool(_OFFSET_SUFFIX_RE.search(value.strip()))
+
+
+def _offset_for_source(normalized: dict[str, str], source_tag: str, priority_tag: str) -> str | None:
+    offset_tag = _OFFSET_TAG_BY_DATE_TAG.get(_short_tag_name(priority_tag))
+    if offset_tag is None:
+        return None
+
+    group = _group_name(source_tag)
+    if group:
+        grouped = normalized.get(f"{group}:{offset_tag}")
+        if grouped:
+            return grouped
+
+    direct = normalized.get(offset_tag)
+    if direct:
+        return direct
+
+    for key, value in sorted(normalized.items(), key=lambda item: item[0].lower()):
+        if key.endswith(f":{offset_tag}"):
+            return value
+    return None
+
+
+def _value_with_offset(normalized: dict[str, str], source_tag: str, priority_tag: str, value: str) -> str:
+    if _looks_offset_aware(value):
+        return value
+    offset = _offset_for_source(normalized, source_tag, priority_tag)
+    if offset is None:
+        return value
+    cleaned = offset.strip()
+    if not re.fullmatch(r"[+-]\d{2}:?\d{2}", cleaned):
+        return value
+    return f"{value}{cleaned}"
+
+
 def extract_date_candidates(metadata: dict[str, object]) -> list[DateCandidate]:
     normalized = _normalize_metadata_keys(metadata)
     candidates: list[DateCandidate] = []
-    seen_values: set[tuple[int, str]] = set()
+    seen_values: set[str] = set()
     seen_sources: set[tuple[str, str]] = set()
+    explicit_priority_tags = set(DATE_TAG_PRIORITY)
 
     for priority_index, tag in enumerate(DATE_TAG_PRIORITY):
         direct_value = normalized.get(tag)
         if direct_value:
-            marker = (tag, direct_value)
+            candidate_value = _value_with_offset(normalized, tag, tag, direct_value)
+            marker = (tag, candidate_value)
             if marker not in seen_sources:
                 seen_sources.add(marker)
-                value_marker = (priority_index, direct_value)
+                value_marker = candidate_value
                 if value_marker not in seen_values:
                     seen_values.add(value_marker)
-                    candidates.append(DateCandidate(source_tag=tag, value=direct_value, priority_index=priority_index))
+                    candidates.append(DateCandidate(source_tag=tag, value=candidate_value, priority_index=priority_index))
 
         grouped_matches = sorted(
-            (item for item in normalized.items() if item[0].endswith(f":{tag}")),
+            (
+                item
+                for item in normalized.items()
+                if item[0].endswith(f":{tag}") and item[0] not in explicit_priority_tags
+            ),
             key=lambda item: item[0].lower(),
         )
         for key, value in grouped_matches:
-            marker = (key, value)
+            candidate_value = _value_with_offset(normalized, key, tag, value)
+            marker = (key, candidate_value)
             if marker in seen_sources:
                 continue
             seen_sources.add(marker)
-            value_marker = (priority_index, value)
+            value_marker = candidate_value
             if value_marker in seen_values:
                 continue
             seen_values.add(value_marker)
-            candidates.append(DateCandidate(source_tag=key, value=value, priority_index=priority_index))
+            candidates.append(DateCandidate(source_tag=key, value=candidate_value, priority_index=priority_index))
 
     return candidates
 
@@ -257,19 +321,22 @@ def inspect_media_files_batch(
     if not file_paths:
         return {}
 
-    # Try persistent ExifTool first (10-100x faster for repeated calls)
+    # Try persistent ExifTool first (10-100x faster for repeated calls).
+    # Explicit paths must bypass the singleton because it is initialized with
+    # the default resolver and could silently ignore the configured tool.
     metadata_map: dict[Path, dict[str, object]] = {}
-    try:
-        from media_manager.core.exiftool_persistent import get_persistent_exiftool
-        persistent = get_persistent_exiftool()
-        if persistent.is_alive or persistent.start():
-            metadata_map = persistent.read_metadata_batch(file_paths)
-    except Exception:
-        metadata_map = {}
+    if exiftool_path is None:
+        try:
+            from media_manager.core.exiftool_persistent import get_persistent_exiftool
+            persistent = get_persistent_exiftool()
+            if persistent.is_alive or persistent.start():
+                metadata_map = persistent.read_metadata_batch(file_paths)
+        except Exception:
+            metadata_map = {}
 
     if not metadata_map:
         metadata_map = read_exiftool_metadata_batch(
-            file_paths, exiftool_path=exiftool_path, timeout_seconds=timeout_seconds,
+            file_paths, exiftool_path=exiftool_path, group_names=True, timeout_seconds=timeout_seconds,
         )
 
     inspections: dict[Path, FileInspection] = {}

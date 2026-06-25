@@ -72,6 +72,35 @@ def _cached_path_stat(path: Path) -> os.stat_result | None:
         return None
 
 
+def _is_metadata_date_source(source: str) -> bool:
+    normalized = source.strip().lower()
+    if not normalized:
+        return False
+    if normalized.startswith("file_system"):
+        return False
+    if normalized in {"mtime", "creation_date", "filename", "metadata"}:
+        return False
+    return True
+
+
+def _inspection_from_cached_metadata_date(fp: Path, cached_dates: dict[str, tuple[str, str]]) -> FileInspection | None:
+    cached = cached_dates.get(os.path.normcase(str(fp)))
+    if cached is None:
+        return None
+    date_str, source = cached
+    if not _is_metadata_date_source(source):
+        return None
+    candidate = DateCandidate(source_tag=source, value=date_str, priority_index=0)
+    return FileInspection(
+        path=fp,
+        selected_value=date_str,
+        selected_source=source,
+        date_candidates=[candidate],
+        metadata_available=True,
+        exiftool_available=True,
+    )
+
+
 def _quick_content_match(src: Path, dst: Path) -> bool | None:
     src_stat = _cached_path_stat(src)
     dst_stat = _cached_path_stat(dst)
@@ -285,14 +314,9 @@ def _build_organize_dry_run_impl(options: OrganizePlannerOptions, progress_callb
         inspections: dict[Path, FileInspection] = {}
         uncached: list[Path] = []
         for fp in group_main_paths:
-            norm = os.path.normcase(str(fp))
-            if norm in cached_dates:
-                date_str, source = cached_dates[norm]
-                candidate = DateCandidate(source_tag=source, value=date_str, priority_index=0)
-                inspections[fp] = FileInspection(
-                    path=fp, selected_value=date_str, selected_source=source,
-                    date_candidates=[candidate], metadata_available=True, exiftool_available=True,
-                )
+            cached_inspection = _inspection_from_cached_metadata_date(fp, cached_dates)
+            if cached_inspection is not None:
+                inspections[fp] = cached_inspection
             else:
                 uncached.append(fp)
 
@@ -327,7 +351,12 @@ def _build_organize_dry_run_impl(options: OrganizePlannerOptions, progress_callb
                         batch_paths = futures[future]
                         for fp in batch_paths:
                             insp = batch_inspections.get(fp)
-                            if insp and insp.selected_value and insp.selected_source:
+                            if (
+                                insp
+                                and insp.selected_value
+                                and insp.selected_source
+                                and _is_metadata_date_source(insp.selected_source)
+                            ):
                                 new_date_entries.append((
                                     str(fp), f"{insp.selected_value}|{insp.selected_source}",
                                     insp.selected_source, None,
@@ -441,14 +470,9 @@ def _build_organize_dry_run_impl(options: OrganizePlannerOptions, progress_callb
         new_date_entries: list[tuple[str, str, str, str | None]] = []
 
         for fp in file_paths:
-            norm = os.path.normcase(str(fp))
-            if norm in cached_dates:
-                date_str, source = cached_dates[norm]
-                candidate = DateCandidate(source_tag=source, value=date_str, priority_index=0)
-                inspections[fp] = FileInspection(
-                    path=fp, selected_value=date_str, selected_source=source,
-                    date_candidates=[candidate], metadata_available=True, exiftool_available=True,
-                )
+            cached_inspection = _inspection_from_cached_metadata_date(fp, cached_dates)
+            if cached_inspection is not None:
+                inspections[fp] = cached_inspection
             else:
                 uncached.append(fp)
 
@@ -484,7 +508,12 @@ def _build_organize_dry_run_impl(options: OrganizePlannerOptions, progress_callb
                         batch_paths = futures[future]
                         for fp in batch_paths:
                             insp = batch_inspections.get(fp)
-                            if insp and insp.selected_value and insp.selected_source:
+                            if (
+                                insp
+                                and insp.selected_value
+                                and insp.selected_source
+                                and _is_metadata_date_source(insp.selected_source)
+                            ):
                                 new_date_entries.append((
                                     str(fp), f"{insp.selected_value}|{insp.selected_source}",
                                     insp.selected_source, None,
@@ -766,7 +795,7 @@ def _build_organize_dry_run_date_batched_impl(
 
     for sf in scanned_files:
         norm = os.path.normcase(str(sf.path))
-        if norm in cached_dates:
+        if norm in cached_dates and _is_metadata_date_source(cached_dates[norm][1]):
             date_str = cached_dates[norm][0]
             from datetime import datetime as _dt
             for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
@@ -791,7 +820,7 @@ def _build_organize_dry_run_date_batched_impl(
             if cancel_event and cancel_event.is_set():
                 break
             batch = uncached[i:i + batch_size]
-            meta_map = read_exiftool_metadata_batch(batch)
+            meta_map = read_exiftool_metadata_batch(batch, exiftool_path=options.exiftool_path, group_names=True)
             for fp in batch:
                 meta = meta_map.get(fp, {})
                 file_date_keys[fp] = _extract_date_key_from_meta(meta)
@@ -855,14 +884,9 @@ def _build_organize_dry_run_date_batched_impl(
             inspections: dict[Path, FileInspection] = {}
             group_uncached: list[Path] = []
             for fp in group_main_paths:
-                norm = os.path.normcase(str(fp))
-                if norm in cached_dates:
-                    date_str, source = cached_dates[norm]
-                    candidate = DateCandidate(source_tag=source, value=date_str, priority_index=0)
-                    inspections[fp] = FileInspection(
-                        path=fp, selected_value=date_str, selected_source=source,
-                        date_candidates=[candidate], metadata_available=True, exiftool_available=True,
-                    )
+                cached_inspection = _inspection_from_cached_metadata_date(fp, cached_dates)
+                if cached_inspection is not None:
+                    inspections[fp] = cached_inspection
                 else:
                     group_uncached.append(fp)
 
@@ -896,7 +920,12 @@ def _build_organize_dry_run_date_batched_impl(
                             batch_paths = futures[future]
                             for fp in batch_paths:
                                 insp = batch_inspections.get(fp)
-                                if insp and insp.selected_value and insp.selected_source:
+                                if (
+                                    insp
+                                    and insp.selected_value
+                                    and insp.selected_source
+                                    and _is_metadata_date_source(insp.selected_source)
+                                ):
                                     new_date_entries.append((
                                         str(fp), f"{insp.selected_value}|{insp.selected_source}",
                                         insp.selected_source, None,
@@ -989,14 +1018,9 @@ def _build_organize_dry_run_date_batched_impl(
             inspections: dict[Path, FileInspection] = {}
             group_uncached: list[Path] = []
             for fp in file_paths:
-                norm = os.path.normcase(str(fp))
-                if norm in cached_dates:
-                    date_str, source = cached_dates[norm]
-                    candidate = DateCandidate(source_tag=source, value=date_str, priority_index=0)
-                    inspections[fp] = FileInspection(
-                        path=fp, selected_value=date_str, selected_source=source,
-                        date_candidates=[candidate], metadata_available=True, exiftool_available=True,
-                    )
+                cached_inspection = _inspection_from_cached_metadata_date(fp, cached_dates)
+                if cached_inspection is not None:
+                    inspections[fp] = cached_inspection
                 else:
                     group_uncached.append(fp)
 
@@ -1030,7 +1054,12 @@ def _build_organize_dry_run_date_batched_impl(
                             batch_paths = futures[future]
                             for fp in batch_paths:
                                 insp = batch_inspections.get(fp)
-                                if insp and insp.selected_value and insp.selected_source:
+                                if (
+                                    insp
+                                    and insp.selected_value
+                                    and insp.selected_source
+                                    and _is_metadata_date_source(insp.selected_source)
+                                ):
                                     new_date_entries.append((
                                         str(fp), f"{insp.selected_value}|{insp.selected_source}",
                                         insp.selected_source, None,

@@ -1,9 +1,9 @@
-import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useMemo, useState } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
 import { useProgress } from "@/lib/progress-context"
 import { useSimulatedProgress } from "@/lib/use-simulated-progress"
-import { organizePreview, organizeApply } from "@/lib/tauri-bridge"
+import { isTauriAppAvailable, organizePreview, organizeApply } from "@/lib/tauri-bridge"
 import { userFriendlyError } from "@/lib/error-utils"
 import { WizardContainer } from "@/components/shared/WizardContainer"
 import { SourceDetector } from "@/components/shared/SourceDetector"
@@ -11,12 +11,14 @@ import { PreCheckPanel } from "@/components/shared/PreCheckPanel"
 import { ExecutionProgress } from "@/components/shared/ExecutionProgress"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Card, CardContent } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Zap, Check, RotateCcw, FolderSync, Heart, Coffee, ChevronRight } from "lucide-react"
 import type { OrganizePlannerOptions, OrganizePreviewResponse, OrganizeExecutionResult } from "@/types"
 import type { DateSource } from "@/types/organizer"
+import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 
 const PRESETS = [
   { id: "ymd", label: "Year / Month / Day", labelDe: "Jahr / Monat / Tag", pattern: "{year}/{month_name}/{day}",
@@ -42,6 +44,51 @@ const ORG_PHASES = [
   { nameEn: "Building plan...", nameDe: "Plan wird erstellt...", endAt: 98, increment: 0.2 },
 ]
 
+type OrganizeSelectionState = {
+  organizeSelection?: {
+    sourceRoot: string
+    selectedPaths: string[]
+  }
+}
+
+function normalizePath(value: string): string {
+  return value.trim().replace(/[\\/]+$/, "")
+}
+
+function toRelativePattern(sourceRoot: string, filePath: string): string | null {
+  const normalizedRoot = normalizePath(sourceRoot)
+  const normalizedFile = filePath.replace(/\\/g, "/")
+  const rootWithSlash = `${normalizedRoot.replace(/\\/g, "/")}/`
+  if (!normalizedFile.toLowerCase().startsWith(rootWithSlash.toLowerCase())) {
+    return null
+  }
+  return normalizedFile.slice(rootWithSlash.length)
+}
+
+function buildSelectionPatterns(sourceRoot: string, selectedPaths: string[]): string[] {
+  const uniquePatterns = new Set<string>()
+  for (const path of selectedPaths) {
+    const relativePattern = toRelativePattern(sourceRoot, path)
+    if (relativePattern) {
+      uniquePatterns.add(relativePattern)
+    }
+  }
+  return Array.from(uniquePatterns).sort()
+}
+
+function buildOptionsSignature(options: OrganizePlannerOptions): string {
+  return JSON.stringify({
+    source_dirs: options.source_dirs,
+    target_root: options.target_root,
+    pattern: options.pattern,
+    operation_mode: options.operation_mode,
+    cleanup_empty_dirs: options.cleanup_empty_dirs ?? false,
+    date_source: options.date_source ?? "auto",
+    include_patterns: options.include_patterns,
+    exclude_patterns: options.exclude_patterns,
+  })
+}
+
 function buildOptions(
   sourceDir: string,
   targetDir: string,
@@ -49,6 +96,7 @@ function buildOptions(
   operationMode: "copy" | "move" | "link",
   cleanupEmpty: boolean,
   dateSource: string,
+  includePatterns: string[] = [],
 ): OrganizePlannerOptions {
   return {
     source_dirs: [sourceDir],
@@ -62,20 +110,39 @@ function buildOptions(
     include_associated_files: true,
     conflict_policy: "rename",
     cleanup_empty_dirs: cleanupEmpty,
-    include_patterns: [],
+    include_patterns: includePatterns,
     exclude_patterns: [],
     batch_size: 500,
     date_source: dateSource as DateSource,
   }
 }
 
+function getCount(value: number | undefined | null): number {
+  return Number.isFinite(value) ? Number(value) : 0
+}
+
+function formatExecutionSummary(result: OrganizeExecutionResult): string {
+  const copied = getCount(result.copied_count)
+  const moved = getCount(result.moved_count)
+  const linked = getCount(result.linked_count)
+  const executed = getCount(result.executed_count) || copied + moved + linked
+
+  if (linked > 0 && copied === 0 && moved === 0) {
+    return `${linked} files linked`
+  }
+  return `${executed} files processed`
+}
+
 export default function OrganizePage() {
   const t = useT()
   const navigate = useNavigate()
+  const location = useLocation()
   const { startProgress: startGlobal, updateProgress: updateGlobal, finishProgress: finishGlobal } = useProgress()
   const { phase, progress, log, start: startSim, complete: completeSim } = useSimulatedProgress(ORG_PHASES)
+  const organizeSelection = (location.state as OrganizeSelectionState | null)?.organizeSelection
 
   const [preview, setPreview] = useState<OrganizePreviewResponse | null>(null)
+  const [previewSignature, setPreviewSignature] = useState<string | null>(null)
   const [result, setResult] = useState<OrganizeExecutionResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -93,14 +160,50 @@ export default function OrganizePage() {
   const [operationMode, setOperationMode] = useState<"copy" | "move" | "link">("link")
   const [cleanupEmpty, setCleanupEmpty] = useState(true)
   const [dateSource, setDateSource] = useState("auto")
+  const [selectionDismissed, setSelectionDismissed] = useState(false)
+
+  const selectedPatterns = useMemo(
+    () => organizeSelection ? buildSelectionPatterns(organizeSelection.sourceRoot, organizeSelection.selectedPaths) : [],
+    [organizeSelection],
+  )
+
+  const hasActiveSelectionFilter = Boolean(organizeSelection && !selectionDismissed && selectedPatterns.length > 0)
+
+  const currentOptions = useMemo(
+    () => buildOptions(sourceDir, targetDir, pattern, operationMode, cleanupEmpty, dateSource, hasActiveSelectionFilter ? selectedPatterns : []),
+    [cleanupEmpty, dateSource, hasActiveSelectionFilter, operationMode, pattern, selectedPatterns, sourceDir, targetDir],
+  )
+  const currentOptionsSignature = useMemo(
+    () => buildOptionsSignature(currentOptions),
+    [currentOptions],
+  )
+  const previewIsCurrent = previewSignature === currentOptionsSignature
+
+  useEffect(() => {
+    if (!organizeSelection) return
+    setSelectionDismissed(false)
+    setSourceDir(organizeSelection.sourceRoot)
+  }, [organizeSelection])
+
+  useEffect(() => {
+    setPreview(null)
+    setPreviewSignature(null)
+    setResult(null)
+    setShowSuccess(false)
+  }, [currentOptionsSignature])
 
   const runPreview = async (): Promise<boolean> => {
+    if (!isTauriAppAvailable()) {
+      setError(t("Desktop bridge unavailable in browser preview. Preview requires the Tauri desktop runtime.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar. Die Vorschau benötigt die Tauri-Desktop-Laufzeit."))
+      return false
+    }
     setLoading(true); setError(null)
     startSim()
     try {
-      const r = await organizePreview(buildOptions(sourceDir, targetDir, pattern, operationMode, cleanupEmpty, dateSource))
+      const r = await organizePreview(currentOptions)
       completeSim()
       setPreview(r)
+      setPreviewSignature(currentOptionsSignature)
       return true
     } catch (e) {
       setError(userFriendlyError(e).message || String(e))
@@ -109,10 +212,22 @@ export default function OrganizePage() {
   }
 
   const runApply = async () => {
+    if (!isTauriAppAvailable()) {
+      setError(t("Desktop bridge unavailable in browser preview. File operations require the Tauri desktop runtime.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar. Dateioperationen benötigen die Tauri-Desktop-Laufzeit."))
+      return
+    }
+    if (!preview || !previewIsCurrent) {
+      setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus."))
+      return
+    }
+    if (preview.planned_count === 0) {
+      setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien."))
+      return
+    }
     setExecuting(true); setError(null)
     startGlobal(t("Organizing...", "Organisiere..."), preview?.planned_count || 100)
     try {
-      const r = await organizeApply(buildOptions(sourceDir, targetDir, pattern, operationMode, cleanupEmpty, dateSource))
+      const r = await organizeApply(currentOptions)
       updateGlobal(100)
       setResult(r)
       setShowSuccess(true)
@@ -126,6 +241,7 @@ export default function OrganizePage() {
 
   const startOver = () => {
     setShowSuccess(false); setPreview(null); setResult(null)
+    setPreviewSignature(null)
     setError(null)
   }
 
@@ -137,14 +253,14 @@ export default function OrganizePage() {
         </div>
         <h2 className="text-xl font-bold">{t("Organization complete!", "Organisation abgeschlossen!")}</h2>
         <p className="text-muted-foreground">
-          {result.linked_count ? `${result.linked_count} files linked` : `${result.copied_count || result.moved_count} files processed`}
+          {formatExecutionSummary(result)}
         </p>
         <Card className="bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-950/20">
           <CardContent className="p-4 space-y-3">
             <Heart className="h-6 w-6 text-red-500 mx-auto" fill="currentColor" />
             <p className="text-sm">{t("Enjoying Media Manager?", "Gefällt dir Media Manager?")}</p>
             <div className="flex gap-2 justify-center">
-              <a href="https://www.paypal.com/" target="_blank"><Button size="sm"><Coffee className="h-3 w-3 mr-1" />{t("Donate", "Spenden")}</Button></a>
+              <a href={PAYPAL_DONATE_URL} target="_blank" rel="noopener noreferrer"><Button size="sm"><Coffee className="h-3 w-3 mr-1" />{t("Donate", "Spenden")}</Button></a>
               <a href="https://github.com/mries/media-manager" target="_blank"><Button variant="outline" size="sm">Star</Button></a>
             </div>
           </CardContent>
@@ -180,7 +296,7 @@ export default function OrganizePage() {
         { id: "execute", label: "Execute", labelDe: "Ausführen" },
       ]}
     >
-      {({ step, goNext, goBack, footer }) => (
+      {({ step, goNext, footer }) => (
         <>
           {step === 0 && (
             <>
@@ -189,6 +305,34 @@ export default function OrganizePage() {
                 <h2 className="text-xl font-bold">{t("Organize your media", "Medien organisieren")}</h2>
                 <p className="text-sm text-muted-foreground mt-1">{t("Automatically sort photos into dated folders by EXIF date.", "Sortiere Fotos automatisch in datierte Ordner nach EXIF-Datum.")}</p>
               </div>
+              {organizeSelection && (
+                <Card className="mb-4 border-primary/30 bg-primary/5">
+                  <CardContent className="p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium">
+                          {hasActiveSelectionFilter
+                            ? t("Organize selected files from Library", "Ausgewählte Dateien aus der Bibliothek organisieren")
+                            : t("Selection filter unavailable", "Auswahlfilter nicht verfügbar")}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {hasActiveSelectionFilter
+                            ? t(`Only ${selectedPatterns.length} selected files will be included in preview and apply.`, `Nur ${selectedPatterns.length} ausgewählte Dateien werden in Vorschau und Ausführung einbezogen.`)
+                            : t("The incoming file selection could not be mapped cleanly. The page will fall back to normal source-based organize.", "Die übergebene Dateiauswahl konnte nicht sauber zugeordnet werden. Die Seite fällt auf normales Organisieren nach Quelle zurück.")}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary">{organizeSelection.selectedPaths.length}</Badge>
+                        {hasActiveSelectionFilter && (
+                          <Button variant="outline" size="sm" onClick={() => setSelectionDismissed(true)}>
+                            {t("Use full source", "Ganze Quelle nutzen")}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
               <SourceDetector value={sourceDir} onChange={setSourceDir} targetValue={targetDir} onTargetChange={setTargetDir} />
               <div className="mt-6">
                 <Button className="w-full" size="lg" onClick={goNext} disabled={!sourceDir || !targetDir}>
@@ -229,8 +373,7 @@ export default function OrganizePage() {
                   </div>
                 )}
               </button>
-              <div className="flex justify-between mt-6">
-                <Button variant="outline" onClick={goBack}>{t("Back", "Zurück")}</Button>
+              <div className="flex justify-end mt-6">
                 <Button onClick={goNext}>{t("Next: Options", "Weiter: Optionen")} <ChevronRight className="h-4 w-4 ml-1" /></Button>
               </div>
               {footer}
@@ -241,9 +384,20 @@ export default function OrganizePage() {
             <>
               <h2 className="text-lg font-semibold mb-4">{t("Options", "Optionen")}</h2>
 
-              <PreCheckPanel sourceDirs={[sourceDir]} targetRoot={targetDir} />
+              <PreCheckPanel
+                sourceDirs={[sourceDir]}
+                targetRoot={targetDir}
+                command="organize"
+                includePatterns={currentOptions.include_patterns}
+                excludePatterns={currentOptions.exclude_patterns}
+              />
 
               <div className="mt-4 space-y-4">
+                {hasActiveSelectionFilter && (
+                  <div className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+                    {t("This run is filtered to the selected library items. Sidecar files can still be included automatically.", "Dieser Lauf ist auf die ausgewählten Bibliothekseinträge gefiltert. Zugehörige Sidecar-Dateien können weiterhin automatisch einbezogen werden.")}
+                  </div>
+                )}
                 <div>
                   <label className="text-sm font-medium">{t("Operation mode", "Operationsmodus")}</label>
                   <div className="flex gap-3 mt-1">
@@ -281,17 +435,33 @@ export default function OrganizePage() {
               </div>
 
               <div className="flex gap-2 mt-6">
-                <Button variant="outline" onClick={goBack}>{t("Back", "Zurück")}</Button>
                 <Button className="flex-1" onClick={async () => { const ok = await runPreview(); if (ok) goNext() }} disabled={loading}>
                   {loading ? t("Scanning...", "Scanne...") : t("Preview", "Vorschau")}
                 </Button>
-                <Button variant="secondary" className="flex-1" onClick={runApply} disabled={!preview}>
+                <Button variant="secondary" className="flex-1" onClick={runApply} disabled={!preview || !previewIsCurrent || preview.planned_count === 0}>
                   <Zap className="h-4 w-4 mr-1" /> {t("Direct execute", "Direkt ausführen")}
                 </Button>
               </div>
+              {preview && !previewIsCurrent && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
+                  {t("Options changed after the last preview. Run preview again before executing.", "Die Optionen wurden nach der letzten Vorschau geändert. Führe die Vorschau vor der Ausführung erneut aus.")}
+                </p>
+              )}
               {error && (
                 <p className="text-sm text-red-600 dark:text-red-400 mt-2">{error}</p>
               )}
+              {footer}
+            </>
+          )}
+
+          {step === 3 && !preview && (
+            <>
+              <h2 className="text-lg font-semibold mb-4">{t("Preview required", "Vorschau erforderlich")}</h2>
+              <Card className="p-4 border-amber-300/50 bg-amber-50/60 dark:bg-amber-950/20">
+                <p className="text-sm text-amber-900 dark:text-amber-200">
+                  {t("The previous preview is no longer available. Go back and generate a new preview before executing.", "Die vorherige Vorschau ist nicht mehr verfügbar. Gehe zurück und erstelle vor der Ausführung eine neue Vorschau.")}
+                </p>
+              </Card>
               {footer}
             </>
           )}
@@ -308,11 +478,15 @@ export default function OrganizePage() {
               </div>
 
               <div className="flex gap-2">
-                <Button variant="outline" onClick={goBack}>{t("Back", "Zurück")}</Button>
-                <Button className="flex-1" onClick={runApply} size="lg">
+                <Button className="flex-1" onClick={runApply} size="lg" disabled={!previewIsCurrent || preview.planned_count === 0}>
                   <Check className="h-4 w-4 mr-2" /> {t(`Apply — ${preview.planned_count} files`, `Ausführen — ${preview.planned_count} Dateien`)}
                 </Button>
               </div>
+              {!previewIsCurrent && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
+                  {t("Options changed after the preview. Go back and run preview again.", "Optionen wurden nach der Vorschau geändert. Gehe zurück und erstelle die Vorschau neu.")}
+                </p>
+              )}
               {footer}
             </>
           )}

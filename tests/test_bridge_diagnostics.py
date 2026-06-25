@@ -48,6 +48,23 @@ class TestCmdDiagnostics:
         assert "settings_file_exists" in data
         assert isinstance(data["settings_file_exists"], bool)
 
+    def test_reports_dependency_checks(self):
+        with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
+            cmd_diagnostics()
+        data = json.loads(mock_stdout.getvalue())
+        assert data["dependencies"]["required_ok"] is True
+        required_modules = {item["module"] for item in data["dependencies"]["required"]}
+        feature_modules = {item["module"] for item in data["dependencies"]["features"]}
+        assert {"PIL", "send2trash"} <= required_modules
+        assert {"cv2", "dlib", "numpy"} <= feature_modules
+
+    def test_reports_structured_exiftool_check(self):
+        with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
+            cmd_diagnostics()
+        data = json.loads(mock_stdout.getvalue())
+        assert "exiftool" in data
+        assert {"ok", "path", "version", "error"} <= set(data["exiftool"])
+
 
 class TestMain:
     def test_main_returns_zero(self):
@@ -63,8 +80,10 @@ class TestMain:
             "python_version",
             "media_manager_import",
             "bridge_settings_import",
+            "dependencies",
             "settings_path",
             "settings_file_exists",
+            "exiftool",
         ]
         for key in required_keys:
             assert key in data, f"Missing key: {key}"

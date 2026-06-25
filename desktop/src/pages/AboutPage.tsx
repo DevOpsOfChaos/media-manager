@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Code2, Coffee, Heart, Star, ExternalLink } from "lucide-react"
+import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 
 
 const GithubIcon = ({ className }: { className?: string }) => (
@@ -62,7 +63,7 @@ export default function AboutPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap gap-3">
-            <a href="https://www.paypal.com/" target="_blank" rel="noopener noreferrer">
+            <a href={PAYPAL_DONATE_URL} target="_blank" rel="noopener noreferrer">
               <Button variant="default" size="lg" className="gap-2">
                 <Coffee className="h-4 w-4" />
                 {t("Support via PayPal", "Via PayPal unterstützen")}
@@ -76,8 +77,8 @@ export default function AboutPage() {
             </a>
           </div>
           <p className="text-xs text-muted-foreground">
-            {t("Specific donation links coming soon. For now, these go to the platform homepages.",
-               "Spezifische Spenden-Links folgen demnächst. Aktuell führen diese zu den Plattform-Startseiten.")}
+            {t("Donations currently go directly to the maintainer via PayPal.",
+               "Spenden gehen aktuell direkt per PayPal an den Maintainer.")}
           </p>
         </CardContent>
       </Card>

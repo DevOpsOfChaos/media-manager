@@ -4,7 +4,8 @@ import sys
 from io import StringIO
 from pathlib import Path
 from unittest import mock
-from media_manager.bridge_people import cmd_catalog_list, cmd_face_ignore, cmd_person_create, cmd_person_merge, cmd_person_rename, cmd_person_reassign
+from media_manager.bridge_people import cmd_catalog_list, cmd_face_ignore, cmd_person_create, cmd_person_merge, cmd_person_rename, cmd_person_reassign, cmd_scan
+from media_manager.core.people_recognition import PeopleScanResult
 
 def test_catalog_list_valid(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MEDIA_MANAGER_HOME", str(tmp_path))
@@ -52,6 +53,32 @@ def test_person_reassign(tmp_path: Path, monkeypatch) -> None:
     fake_stdout = StringIO()
     with mock.patch.object(sys, "stdin", fake_stdin), mock.patch.object(sys, "stdout", fake_stdout):
         assert cmd_person_reassign() == 0
+
+
+def test_scan_payload_includes_backend_missing_status(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MEDIA_MANAGER_HOME", str(tmp_path))
+    source = tmp_path / "photos"
+    source.mkdir()
+    (source / "image.jpg").write_bytes(b"fake")
+
+    def fake_scan_people(*_args, **_kwargs):
+        return PeopleScanResult(
+            status="backend_missing",
+            backend_requested="auto",
+            backend_available=False,
+            next_action="Install a people backend.",
+        )
+
+    monkeypatch.setattr("media_manager.core.people_recognition.scan_people", fake_scan_people)
+    payload = {"source_dirs": [str(source)], "incremental": False, "force_full": True}
+    fake_stdout = StringIO()
+    with mock.patch.object(sys, "stdin", StringIO(json.dumps(payload))), mock.patch.object(sys, "stdout", fake_stdout):
+        assert cmd_scan() == 0
+
+    output = json.loads(fake_stdout.getvalue())
+    assert output["status"] == "backend_missing"
+    assert output["backend_available"] is False
+    assert output["next_action"] == "Install a people backend."
 
 
 # ── cmd_face_ignore ──

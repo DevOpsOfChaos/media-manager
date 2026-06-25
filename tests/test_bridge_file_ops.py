@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 import zipfile
 from io import StringIO
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 from media_manager.bridge_file_ops import (
+    cmd_batch_copy,
     build_parser,
     cmd_backup,
     cmd_contact_sheet,
@@ -34,6 +37,40 @@ def _stdin(payload: dict) -> StringIO:
 
 def _stdin_raw(raw: str) -> StringIO:
     return StringIO(raw)
+
+
+def _mock_send2trash_module() -> tuple[dict[str, object], MagicMock]:
+    send2trash_fn = MagicMock()
+    module = types.ModuleType("send2trash")
+    module.send2trash = send2trash_fn
+    return {"send2trash": module}, send2trash_fn
+
+
+def _mock_pil_modules(**overrides: object) -> dict[str, object]:
+    pil_module = types.ModuleType("PIL")
+    image_module = types.ModuleType("PIL.Image")
+    imagedraw_module = types.ModuleType("PIL.ImageDraw")
+    imagefont_module = types.ModuleType("PIL.ImageFont")
+
+    image_module.LANCZOS = "LANCZOS"
+    image_module.open = overrides.get("image_open", MagicMock())
+    image_module.new = overrides.get("image_new", MagicMock())
+    image_module.alpha_composite = overrides.get("alpha_composite", MagicMock())
+    imagedraw_module.Draw = overrides.get("draw_factory", MagicMock())
+    imagedraw_module.ImageDraw = types.SimpleNamespace(textbbox=overrides.get("textbbox", MagicMock(return_value=(0, 0, 100, 20))))
+    imagefont_module.truetype = overrides.get("truetype", MagicMock())
+    imagefont_module.load_default = overrides.get("load_default", MagicMock())
+
+    pil_module.Image = image_module
+    pil_module.ImageDraw = imagedraw_module
+    pil_module.ImageFont = imagefont_module
+
+    return {
+        "PIL": pil_module,
+        "PIL.Image": image_module,
+        "PIL.ImageDraw": imagedraw_module,
+        "PIL.ImageFont": imagefont_module,
+    }
 
 
 # ── cmd_open ──
@@ -182,10 +219,11 @@ class TestCmdDelete:
     def test_send2trash_deletes_file(self, tmp_path):
         f = tmp_path / "delete_me.txt"
         f.write_text("trash me")
+        modules, mock_trash = _mock_send2trash_module()
         with (
             patch("sys.stdin", _stdin({"path": str(f)})),
             patch("sys.stdout", new_callable=StringIO) as m,
-            patch("send2trash.send2trash") as mock_trash,
+            patch.dict(sys.modules, modules),
         ):
             exit_code = cmd_delete()
         assert exit_code == 0
@@ -313,11 +351,12 @@ class TestCmdExport:
         mock_img.height = 3000
         mock_img.mode = "RGB"
         mock_img.resize.return_value = mock_img
+        pil_modules = _mock_pil_modules(image_open=MagicMock(return_value=mock_img))
 
         with (
             patch("sys.stdin", _stdin({"source": str(f), "target": str(out), "width": 800})),
             patch("sys.stdout", new_callable=StringIO) as m,
-            patch("PIL.Image.open", return_value=mock_img),
+            patch.dict(sys.modules, pil_modules),
         ):
             exit_code = cmd_export()
         assert exit_code == 0
@@ -332,7 +371,8 @@ class TestCmdExport:
         with (
             patch("sys.stdin", _stdin({"source": str(f), "target": str(out)})),
             patch("sys.stderr", new_callable=StringIO) as m,
-            patch("PIL.Image.open", side_effect=ImportError("no PIL")),
+            patch.dict(sys.modules, {}, clear=False),
+            patch("builtins.__import__", side_effect=lambda name, *args, **kwargs: (_ for _ in ()).throw(ImportError("no PIL")) if name == "PIL" else __import__(name, *args, **kwargs)),
         ):
             exit_code = cmd_export()
         assert exit_code == 1
@@ -628,15 +668,18 @@ class TestCmdWatermark:
         mock_img.height = 100
         rgba_img = MagicMock()
         rgba_img.size = (200, 100)
+        pil_modules = _mock_pil_modules(
+            image_open=MagicMock(return_value=rgba_img),
+            image_new=MagicMock(return_value=MagicMock()),
+            draw_factory=MagicMock(),
+            textbbox=MagicMock(return_value=(0, 0, 100, 20)),
+            alpha_composite=MagicMock(return_value=mock_img),
+        )
 
         with (
             patch("sys.stdin", _stdin({"source": str(f), "target": str(out), "text": "Test"})),
             patch("sys.stdout", new_callable=StringIO) as m,
-            patch("PIL.Image.open", return_value=rgba_img),
-            patch("PIL.Image.new", return_value=MagicMock()),
-            patch("PIL.ImageDraw.Draw"),
-            patch("PIL.ImageDraw.ImageDraw.textbbox", return_value=(0, 0, 100, 20)),
-            patch("PIL.Image.alpha_composite", return_value=mock_img),
+            patch.dict(sys.modules, pil_modules),
         ):
             exit_code = cmd_watermark()
         assert exit_code == 0
@@ -651,7 +694,7 @@ class TestCmdWatermark:
         with (
             patch("sys.stdin", _stdin({"source": str(f), "target": str(out)})),
             patch("sys.stderr", new_callable=StringIO) as m,
-            patch("PIL.Image.open", side_effect=ImportError),
+            patch("builtins.__import__", side_effect=lambda name, *args, **kwargs: (_ for _ in ()).throw(ImportError()) if name == "PIL" else __import__(name, *args, **kwargs)),
         ):
             exit_code = cmd_watermark()
         assert exit_code == 1
@@ -669,18 +712,75 @@ class TestCmdWatermark:
         rgba_img = MagicMock()
         rgba_img.size = (200, 100)
         rgba_img.mode = "RGBA"
+        pil_modules = _mock_pil_modules(
+            image_open=MagicMock(return_value=rgba_img),
+            image_new=MagicMock(return_value=MagicMock()),
+            draw_factory=MagicMock(),
+            textbbox=MagicMock(return_value=(0, 0, 100, 20)),
+            alpha_composite=MagicMock(return_value=mock_img),
+        )
 
         with (
             patch("sys.stdin", _stdin({"source": str(f), "target": str(out), "text": "Copyright", "position": "top-left", "opacity": 80})),
             patch("sys.stdout", new_callable=StringIO) as m,
-            patch("PIL.Image.open", return_value=rgba_img),
-            patch("PIL.Image.new", return_value=MagicMock()),
-            patch("PIL.ImageDraw.Draw"),
-            patch("PIL.ImageDraw.ImageDraw.textbbox", return_value=(0, 0, 100, 20)),
-            patch("PIL.Image.alpha_composite", return_value=mock_img),
+            patch.dict(sys.modules, pil_modules),
         ):
             exit_code = cmd_watermark()
         assert exit_code == 0
+
+
+class TestCmdBatchCopy:
+    def test_missing_paths_returns_error(self, tmp_path):
+        with (
+            patch("sys.stdin", _stdin({"target_dir": str(tmp_path)})),
+            patch("sys.stderr", new_callable=StringIO) as m,
+        ):
+            exit_code = cmd_batch_copy()
+        assert exit_code == 1
+        assert "paths" in m.getvalue()
+
+    def test_missing_target_dir_returns_error(self, tmp_path):
+        src = tmp_path / "photo.jpg"
+        src.write_text("data")
+        with (
+            patch("sys.stdin", _stdin({"paths": [str(src)]})),
+            patch("sys.stderr", new_callable=StringIO) as m,
+        ):
+            exit_code = cmd_batch_copy()
+        assert exit_code == 1
+        assert "target_dir" in m.getvalue()
+
+    def test_copies_files_without_overwriting(self, tmp_path):
+        source_dir = tmp_path / "source"
+        target_dir = tmp_path / "target"
+        source_dir.mkdir()
+        target_dir.mkdir()
+        first = source_dir / "a.jpg"
+        second = source_dir / "b.jpg"
+        missing = source_dir / "missing.jpg"
+        existing_source = source_dir / "exists.jpg"
+        first.write_text("a")
+        second.write_text("b")
+        existing_source.write_text("new")
+        existing_target = target_dir / "exists.jpg"
+        existing_target.write_text("old")
+
+        payload = {"paths": [str(first), str(second), str(existing_source), str(missing)], "target_dir": str(target_dir)}
+        with (
+            patch("sys.stdin", _stdin(payload)),
+            patch("sys.stdout", new_callable=StringIO) as m,
+        ):
+            exit_code = cmd_batch_copy()
+
+        assert exit_code == 0
+        data = json.loads(m.getvalue())
+        assert data["total"] == 4
+        assert data["copied"] == 2
+        assert data["skipped"] == 1
+        assert data["errors"] == 1
+        assert (target_dir / "a.jpg").read_text() == "a"
+        assert (target_dir / "b.jpg").read_text() == "b"
+        assert existing_target.read_text() == "old"
 
 
 # ── parser ──
@@ -689,7 +789,7 @@ class TestCmdWatermark:
 class TestParser:
     def test_all_actions_accepted(self):
         parser = build_parser()
-        for action in ["open", "reveal", "delete", "rename", "exif", "export", "integrity", "backup", "contact_sheet", "web_gallery", "watermark"]:
+        for action in ["open", "reveal", "delete", "rename", "exif", "export", "integrity", "backup", "contact_sheet", "web_gallery", "watermark", "batch_copy"]:
             args = parser.parse_args([action])
             assert args.action == action
 

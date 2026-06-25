@@ -24,6 +24,48 @@ from media_manager.constants import MAX_SIMILAR_IMAGES, MAX_SIMILAR_PAIRS
 logger = logging.getLogger(__name__)
 
 
+def _path_matches_any_pattern(path: Path, patterns: tuple[str, ...], source_root: Path | None = None) -> bool:
+    from media_manager.core.path_filters import path_matches_any_pattern
+
+    return path_matches_any_pattern(path, patterns, source_root=source_root)
+
+
+def _source_root_for_path(path: Path, source_dirs: list[Path]) -> Path | None:
+    for source_dir in sorted(source_dirs, key=lambda item: len(str(item)), reverse=True):
+        try:
+            path.relative_to(source_dir)
+        except ValueError:
+            continue
+        return source_dir
+    return None
+
+
+def _passes_filters(
+    path: Path,
+    *,
+    source_dirs: list[Path],
+    include_patterns: tuple[str, ...],
+    exclude_patterns: tuple[str, ...],
+    min_size_bytes: int | None,
+    max_size_bytes: int | None,
+) -> bool:
+    try:
+        file_size = path.stat().st_size
+    except OSError:
+        return False
+    if min_size_bytes is not None and file_size < min_size_bytes:
+        return False
+    if max_size_bytes is not None and file_size > max_size_bytes:
+        return False
+
+    source_root = _source_root_for_path(path, source_dirs)
+    if include_patterns and not _path_matches_any_pattern(path, include_patterns, source_root=source_root):
+        return False
+    if exclude_patterns and _path_matches_any_pattern(path, exclude_patterns, source_root=source_root):
+        return False
+    return True
+
+
 def _serialize_member(member) -> dict:
     return {
         "path": str(member.path),
@@ -65,13 +107,28 @@ def cmd_preview() -> int:
     max_images = payload.get("max_images", MAX_SIMILAR_IMAGES)
     if not isinstance(max_images, int) or max_images < 1:
         max_images = MAX_SIMILAR_IMAGES
+    include_patterns = tuple(payload.get("include_patterns", ()))
+    exclude_patterns = tuple(payload.get("exclude_patterns", ()))
+    min_size_bytes = payload.get("min_size_bytes")
+    max_size_bytes = payload.get("max_size_bytes")
 
     # Guardrail: count image files before scanning
     from media_manager.sorter import stream_media_files
     from media_manager.media_formats import list_supported_similar_image_extensions
     supported = list_supported_similar_image_extensions()
     source_paths = [Path(p) for p in source_dirs_raw]
-    image_count = sum(1 for _ in stream_media_files(source_paths, media_extensions=supported))
+    image_count = sum(
+        1
+        for path in stream_media_files(source_paths, media_extensions=supported)
+        if _passes_filters(
+            path,
+            source_dirs=source_paths,
+            include_patterns=include_patterns,
+            exclude_patterns=exclude_patterns,
+            min_size_bytes=min_size_bytes,
+            max_size_bytes=max_size_bytes,
+        )
+    )
     # Estimate pair count: n*(n-1)/2
     estimated_pairs = image_count * (image_count - 1) // 2 if image_count > 1 else 0
 
@@ -125,8 +182,10 @@ def cmd_preview() -> int:
         hash_size=payload.get("hash_size", 8),
         hash_sizes=tuple(hash_sizes),
         max_distance=payload.get("max_distance", 6),
-        include_patterns=tuple(payload.get("include_patterns", ())),
-        exclude_patterns=tuple(payload.get("exclude_patterns", ())),
+        include_patterns=include_patterns,
+        exclude_patterns=exclude_patterns,
+        min_size_bytes=min_size_bytes,
+        max_size_bytes=max_size_bytes,
     )
 
     try:

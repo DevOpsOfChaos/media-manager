@@ -2,6 +2,8 @@ export interface DuplicateScanConfig {
   source_dirs: string[]
   include_patterns: string[]
   exclude_patterns: string[]
+  min_size_bytes?: number
+  max_size_bytes?: number
 }
 
 export interface ExactDuplicateGroup {
@@ -61,6 +63,8 @@ export interface SimilarImageScanConfig {
   max_pairs: number
   include_patterns: string[]
   exclude_patterns: string[]
+  min_size_bytes?: number
+  max_size_bytes?: number
 }
 
 export interface SimilarImageScanResult {

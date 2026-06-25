@@ -12,10 +12,10 @@ import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { Skeleton } from "@/components/ui/skeleton"
-import { fileOpen, fileReveal, fileDelete, fileRename, fileExport, enrichFile, magicDetect, healthCheckFile, type EnrichedFile, type LibraryBrowsePaginatedResult, type MagicDetectResult, type FileHealthResult } from "@/lib/tauri-bridge"
+import { fileOpen, fileReveal, fileDelete, fileRename, fileExport, enrichFile, libraryBrowsePaginated, magicDetect, healthCheckFile, type EnrichedFile, type LibraryBrowsePaginatedResult, type MagicDetectResult, type FileHealthResult } from "@/lib/tauri-bridge"
 import { cachedCall, dedupedCall } from "@/lib/api-cache"
 
-import { FolderOpen, FolderSync, Loader2, MoreVertical, Trash2, Pencil, ExternalLink, ChevronLeft, ChevronRight, Tag, Check, Play, X, FolderSearch, MapPin, ArrowLeftRight, SlidersHorizontal, Download, Mail, HardDrive, Film, Music, File } from "lucide-react"
+import { FolderOpen, Loader2, MoreVertical, Trash2, Pencil, ExternalLink, ChevronLeft, ChevronRight, Tag, Check, Play, FolderSearch, ArrowLeftRight, SlidersHorizontal, Download, HardDrive, Film, Music, File } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +30,9 @@ import { StarRating } from "@/components/shared/StarRating"
 import { TagInput } from "@/components/shared/TagInput"
 import { TagCloud } from "@/components/shared/TagCloud"
 import { SplitView } from "@/components/shared/SplitView"
+import { LibraryBatchActionBar } from "@/components/shared/LibraryBatchActionBar"
+import { LibraryDetailPanel } from "@/components/shared/LibraryDetailPanel"
+import { SaveCollectionDialog } from "@/components/shared/SaveCollectionDialog"
 
 const Slideshow = lazy(() => import("@/components/shared/Slideshow").then(m => ({ default: m.Slideshow })))
 import { LABEL_COLORS } from "@/components/shared/ColorLabel"
@@ -45,9 +48,6 @@ import { PickRejectBar, type FlagState } from "@/components/shared/PickRejectBar
 import { EmailShare } from "@/components/shared/EmailShare"
 import { trackRecentlyViewed } from "@/components/shared/RecentFiles"
 import { WatchdogIndicator } from "@/components/shared/WatchdogIndicator"
-import { MetadataScoreBadge } from "@/components/shared/MetadataScoreBadge"
-import { HealthIndicator } from "@/components/shared/HealthIndicator"
-import { ExtensionMismatchWarning } from "@/components/shared/ExtensionMismatchWarning"
 
 
 const PAGE_SIZE_OPTIONS = [12, 24, 48, 96]
@@ -302,11 +302,18 @@ export default function LibraryPage() {
   const [loadedPages, setLoadedPages] = useState<Map<number, LibraryBrowsePaginatedResult["files"]>>(new Map())
   const loadedPagesRef = useRef<Map<number, LibraryBrowsePaginatedResult["files"]>>(new Map())
   const [loadingPages, setLoadingPages] = useState<Set<number>>(new Set())
-  const [deleteDialog, setDeleteDialog] = useState<{ path: string; name: string } | null>(null)
+  const [deleteDialog, setDeleteDialog] = useState<{
+    paths: string[]
+    names: string[]
+    count: number
+  } | null>(null)
   const [renameDialog, setRenameDialog] = useState<{ path: string; name: string } | null>(null)
+  const [collectionDialogOpen, setCollectionDialogOpen] = useState(false)
+  const [collectionName, setCollectionName] = useState("")
   const [renameValue, setRenameValue] = useState("")
   const [quickRename, setQuickRename] = useState<{ path: string; name: string } | null>(null)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [batchActionLoading, setBatchActionLoading] = useState<string | null>(null)
   const [slideshowOpen, setSlideshowOpen] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set())
@@ -383,7 +390,6 @@ export default function LibraryPage() {
     if (!compareDir) return
     setComparing(true)
     try {
-      const { libraryBrowsePaginated } = await import("@/lib/tauri-bridge")
       const result = await libraryBrowsePaginated({ root_dir: compareDir, page: 0, page_size: 0 })
       setCompareData(result)
     } catch (e) { console.error(e) }
@@ -444,7 +450,6 @@ export default function LibraryPage() {
 
     setLoadingPages(prev => new Set(prev).add(pageNum))
     try {
-      const { libraryBrowsePaginated } = await import("@/lib/tauri-bridge")
       const r = await libraryBrowsePaginated({
         root_dir: rootDir,
         page: pageNum,
@@ -464,7 +469,12 @@ export default function LibraryPage() {
         setData(r)
       }
     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
       console.error(`Failed to load page ${pageNum}:`, e)
+      if (pageNum === 0) {
+        setData(null)
+      }
+      setError(message)
     } finally {
       setLoadingPages(prev => {
         const next = new Set(prev)
@@ -474,21 +484,38 @@ export default function LibraryPage() {
     }
   }, [rootDir, pageSize])
 
-  const browse = useCallback(async () => {
-    if (!rootDir) return
-    setLoading(true); setError(null); setPage(0); setLoadedPages(new Map())
+  const browseRoot = useCallback(async (nextRootDir: string) => {
+    const trimmedRootDir = nextRootDir.trim()
+    if (!trimmedRootDir) return
+
+    setRootDir(trimmedRootDir)
+    setLoading(true)
+    setError(null)
+    setPage(0)
+    setData(null)
+    setLoadedPages(new Map())
+    setSelectedPaths(new Set())
+    setSelectedFile(null)
+    setQuickRename(null)
+    setCompareData(null)
     loadedPagesRef.current = new Map()
-    localStorage.setItem("library_root", rootDir)
+    localStorage.setItem("library_root", trimmedRootDir)
     setElapsed(0)
     elapsedRef.current = setInterval(() => setElapsed(e => e + 1), 1000)
     try {
       await loadPageData(0)
-    } catch (e) { setError(String(e)) }
+    } catch (e) {
+      setError(String(e))
+    }
     finally {
       setLoading(false)
       if (elapsedRef.current) { clearInterval(elapsedRef.current); elapsedRef.current = null }
     }
-  }, [rootDir, loadPageData])
+  }, [loadPageData])
+
+  const browse = useCallback(async () => {
+    await browseRoot(rootDir)
+  }, [browseRoot, rootDir])
 
   useEffect(() => {
     if (!data || loading) return
@@ -501,7 +528,7 @@ export default function LibraryPage() {
       timers.push(setTimeout(() => loadPageData(page - 1), 400))
     }
     return () => { timers.forEach(clearTimeout) }
-  }, [page])
+  }, [data, loadPageData, loading, page])
 
   useEffect(() => {
     setSelectedPaths(new Set())
@@ -540,7 +567,7 @@ export default function LibraryPage() {
         case "p": setFlag(selectedFile.path, "pick"); break
         case "x": setFlag(selectedFile.path, "reject"); break
         case "u": setFlag(selectedFile.path, "none"); break
-        case "Delete": setDeleteDialog({ path: selectedFile.path, name: selectedFile.name }); break
+        case "Delete": setDeleteDialog({ paths: [selectedFile.path], names: [selectedFile.name], count: 1 }); break
         case "F2": setQuickRename({ path: selectedFile.path, name: selectedFile.name }); break
       }
     }
@@ -563,17 +590,32 @@ export default function LibraryPage() {
     catch (e) { setError(String(e)) }
   }, [])
 
+  const reloadCurrentPage = useCallback(() => {
+    const next = new Map(loadedPages)
+    next.delete(page)
+    setLoadedPages(next)
+    loadedPagesRef.current = next
+    loadPageData(page)
+  }, [loadPageData, loadedPages, page])
+
   const handleDeleteConfirm = async () => {
     if (!deleteDialog) return
+    setBatchActionLoading("delete")
     try {
-      await fileDelete(deleteDialog.path)
+      for (const path of deleteDialog.paths) {
+        await fileDelete(path)
+      }
+      toast(
+        "success",
+        deleteDialog.count === 1
+          ? t("File moved to trash", "Datei in Papierkorb verschoben")
+          : t(`${deleteDialog.count} files moved to trash`, `${deleteDialog.count} Dateien in Papierkorb verschoben`),
+      )
       setDeleteDialog(null)
-      const next = new Map(loadedPages)
-      next.delete(page)
-      setLoadedPages(next)
-      loadedPagesRef.current = next
-      loadPageData(page)
+      setSelectedPaths(new Set())
+      reloadCurrentPage()
     } catch (e) { setError(String(e)) }
+    finally { setBatchActionLoading(null) }
   }
 
   const handleSetLabel = useCallback((filePath: string, color: string) => {
@@ -600,16 +642,33 @@ export default function LibraryPage() {
     })
   }, [fileTags])
 
+  const submitRename = useCallback(async (path: string, nextName: string, originalName?: string) => {
+    const trimmedName = nextName.trim()
+    if (!trimmedName) return
+    if (originalName && trimmedName === originalName) return
+
+    setActionLoading(path)
+    try {
+      await fileRename(path, trimmedName)
+      toast("success", t("Renamed", "Umbenannt"))
+      setRenameDialog(null)
+      setQuickRename(null)
+      reloadCurrentPage()
+      if (selectedFile?.path === path) {
+        setSelectedFile(prev => prev ? { ...prev, name: trimmedName } : prev)
+      }
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setActionLoading(null)
+    }
+  }, [reloadCurrentPage, selectedFile?.path, t])
+
   const handleRenameConfirm = async () => {
     if (!renameDialog || !renameValue.trim()) return
     try {
-      await fileRename(renameDialog.path, renameValue.trim())
+      await submitRename(renameDialog.path, renameValue, renameDialog.name)
       setRenameDialog(null)
-      const next = new Map(loadedPages)
-      next.delete(page)
-      setLoadedPages(next)
-      loadedPagesRef.current = next
-      loadPageData(page)
     } catch (e) { setError(String(e)) }
   }
 
@@ -704,14 +763,33 @@ export default function LibraryPage() {
     return files
   }, [currentFiles, filter, tagFilter, fileTags, flagFilter, fileFlags, fileTypes, dateFrom, dateTo, sizeMin, sizeMax, sortBy, sortDir])
 
+  const visiblePathSet = useMemo(
+    () => new Set(sortedFiles.map((file) => file.path)),
+    [sortedFiles]
+  )
+
+  useEffect(() => {
+    setSelectedPaths(prev => {
+      const next = new Set(Array.from(prev).filter(path => visiblePathSet.has(path)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [visiblePathSet])
+
+  useEffect(() => {
+    if (selectedFile && !visiblePathSet.has(selectedFile.path)) {
+      setSelectedFile(null)
+      setQuickRename(null)
+    }
+  }, [selectedFile, visiblePathSet])
+
   const activeFilterCount = useMemo(
     () => [fileTypes.length > 0, !!dateFrom, !!dateTo, flagFilter !== "all", tagFilter.length > 0].filter(Boolean).length,
     [fileTypes.length, dateFrom, dateTo, flagFilter, tagFilter.length]
   )
 
   const slideshowFiles = useMemo(
-    () => currentFiles.map(f => ({ path: f.path, name: f.name })),
-    [currentFiles]
+    () => sortedFiles.map(f => ({ path: f.path, name: f.name })),
+    [sortedFiles]
   )
 
   const splitViewFiles = useMemo(
@@ -719,7 +797,124 @@ export default function LibraryPage() {
     [currentFiles, selectedPaths]
   )
 
-  const handleDeleteDialog = useCallback((item: { path: string; name: string }) => setDeleteDialog(item), [])
+  const selectedItems = useMemo(
+    () => currentFiles.filter(f => selectedPaths.has(f.path)).map(f => ({ path: f.path, name: f.name })),
+    [currentFiles, selectedPaths]
+  )
+
+  const handleDeleteDialog = useCallback((item: { path: string; name: string }) => {
+    setDeleteDialog({ paths: [item.path], names: [item.name], count: 1 })
+  }, [])
+
+  const handleBatchDeleteDialog = useCallback(() => {
+    if (selectedItems.length === 0) return
+    setDeleteDialog({
+      paths: selectedItems.map(item => item.path),
+      names: selectedItems.map(item => item.name),
+      count: selectedItems.length,
+    })
+  }, [selectedItems])
+
+  const applyBatchTag = useCallback(() => {
+    const tag = batchTagInput.trim().toLowerCase()
+    if (!tag || selectedPaths.size === 0) return
+
+    const newTags = { ...fileTags }
+    selectedPaths.forEach(p => {
+      if (!newTags[p]) newTags[p] = []
+      if (!newTags[p].includes(tag)) newTags[p] = [...newTags[p], tag]
+    })
+    setFileTags(newTags)
+    localStorage.setItem("library_file_tags", JSON.stringify(newTags))
+    const tagSet = new Set<string>()
+    Object.values(newTags).forEach(ts => ts.forEach(t => tagSet.add(t)))
+    const updatedTags = Array.from(tagSet).sort()
+    setAllTags(updatedTags)
+    localStorage.setItem("library_tags", JSON.stringify(updatedTags))
+    setBatchTagInput("")
+    toast("success", t("Tag added", "Tag hinzugefügt"))
+  }, [batchTagInput, fileTags, selectedPaths, t])
+
+  const applyBatchRating = useCallback((value: number) => {
+    const newRatings = { ...ratings }
+    selectedPaths.forEach(p => { newRatings[p] = value })
+    setRatings(newRatings)
+    localStorage.setItem("library_ratings", JSON.stringify(newRatings))
+    toast("success", t("Rating updated", "Bewertung aktualisiert"))
+  }, [ratings, selectedPaths, t])
+
+  const applyBatchFlag = useCallback((value: "pick" | "reject") => {
+    const newFlags = { ...fileFlags }
+    selectedPaths.forEach(path => { newFlags[path] = value })
+    setFileFlags(newFlags)
+    localStorage.setItem("library_flags", JSON.stringify(newFlags))
+    toast("success", value === "pick" ? t("Marked as picks", "Als Auswahl markiert") : t("Marked as rejects", "Als Ablehnung markiert"))
+  }, [fileFlags, selectedPaths, t])
+
+  const exportSelected = useCallback(async () => {
+    const paths = Array.from(selectedPaths)
+    if (paths.length === 0) return
+
+    let successCount = 0
+    let failureCount = 0
+
+    toast("info", t(`Exporting ${paths.length} files...`, `Exportiere ${paths.length} Dateien...`))
+
+    for (const path of paths) {
+      const outPath = path.replace(/\.[^.]+$/, "_export.jpg")
+      try {
+        await fileExport(path, outPath, 2048, 85)
+        successCount += 1
+      } catch {
+        failureCount += 1
+      }
+    }
+
+    if (failureCount === 0) {
+      toast("success", t(`Exported ${successCount} files`, `${successCount} Dateien exportiert`))
+      return
+    }
+
+    toast(
+      successCount > 0 ? "info" : "error",
+      successCount > 0
+        ? t(`Exported ${successCount} files, ${failureCount} failed`, `${successCount} Dateien exportiert, ${failureCount} fehlgeschlagen`)
+        : t("Export failed", "Export fehlgeschlagen"),
+    )
+  }, [selectedPaths, t])
+
+  const openCollectionDialog = useCallback(() => {
+    const suggestedName = [
+      tagFilter.length > 0 ? tagFilter.join("-") : "",
+      flagFilter !== "all" ? flagFilter : "",
+    ].filter(Boolean).join("-")
+    setCollectionName(suggestedName)
+    setCollectionDialogOpen(true)
+  }, [flagFilter, tagFilter])
+
+  const saveSmartCollection = useCallback(() => {
+    const trimmedName = collectionName.trim()
+    if (!trimmedName) return
+
+    const collections = JSON.parse(localStorage.getItem("smart_collections") || "[]")
+    collections.push({
+      id: Date.now().toString(),
+      name: trimmedName,
+      rules: {
+        query: filter || undefined,
+        tags: tagFilter.length > 0 ? tagFilter : undefined,
+        flagState: flagFilter !== "all" ? (flagFilter === "pick" ? "pick" : flagFilter === "reject" ? "reject" : undefined) : undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        fileTypes: fileTypes.length > 0 ? fileTypes : undefined,
+      },
+      createdAt: new Date().toISOString(),
+    })
+    localStorage.setItem("smart_collections", JSON.stringify(collections))
+    setCollectionDialogOpen(false)
+    setCollectionName("")
+    toast("success", t("Collection saved", "Sammlung gespeichert"))
+  }, [collectionName, dateFrom, dateTo, fileTypes, filter, flagFilter, t, tagFilter])
   const handleRenameDialog = useCallback((item: { path: string; name: string }) => {
     setRenameDialog(item)
     setRenameValue(item.name)
@@ -782,18 +977,17 @@ export default function LibraryPage() {
         className="flex flex-1 gap-4 p-6"
         onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDragOver(false)
-          const files = Array.from(e.dataTransfer.files)
-          if (files.length > 0) {
-            const path = (files[0] as any).path
-            if (path) {
-              setRootDir(path)
-              browse()
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragOver(false)
+            const files = Array.from(e.dataTransfer.files)
+            if (files.length > 0) {
+              const path = (files[0] as any).path
+              if (path) {
+                void browseRoot(path)
+              }
             }
-          }
-        }}
+          }}
       >
         <div className="flex-1 max-w-5xl space-y-4">
 
@@ -998,18 +1192,7 @@ export default function LibraryPage() {
               )}
             </div>
             {(tagFilter.length > 0 || flagFilter !== "all") && (
-              <Button variant="outline" size="sm" onClick={() => {
-                const name = prompt(t("Collection name:", "Sammlungsname:"))
-                if (!name) return
-                const collections = JSON.parse(localStorage.getItem("smart_collections") || "[]")
-                collections.push({
-                  id: Date.now().toString(),
-                  name,
-                  rules: { tags: tagFilter.length > 0 ? tagFilter : undefined, flagState: flagFilter !== "all" ? (flagFilter === "pick" ? "pick" : flagFilter === "reject" ? "reject" : undefined) : undefined, dateFrom: data?.applied_filters?.date_from || undefined, dateTo: data?.applied_filters?.date_to || undefined },
-                  createdAt: new Date().toISOString()
-                })
-                localStorage.setItem("smart_collections", JSON.stringify(collections))
-              }}>
+              <Button variant="outline" size="sm" onClick={openCollectionDialog}>
                 <FolderSearch className="h-3 w-3 mr-1" /> {t("Save as Collection", "Als Sammlung speichern")}
               </Button>
             )}
@@ -1196,309 +1379,56 @@ export default function LibraryPage() {
 
       {/* Detail panel */}
       {selectedFile && (
-        <div className="fixed inset-y-0 right-0 w-80 bg-background border-l shadow-lg z-50 overflow-y-auto p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">{t("File details", "Datei-Details")}</h3>
-            <button
-              onClick={() => setSelectedFile(null)}
-              className="h-6 w-6 flex items-center justify-center rounded hover:bg-muted"
-              aria-label={t("Close", "Schließen")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="flex items-center gap-4">
-            <MetadataScoreBadge score={metadataScore.score} grade={metadataScore.grade} />
-            <HealthIndicator score={healthScore.score} issues={healthScore.issues} />
-          </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-            <span className="text-muted-foreground">{t("Name", "Name")}</span>
-            <span className="truncate">{selectedFile.name}</span>
-            <span className="text-muted-foreground">{t("Type", "Typ")}</span>
-            <span className="flex items-center gap-1 truncate">
-              {selectedFile.category || selectedFile.suffix}
-              {magicResult?.mismatch && (
-                <ExtensionMismatchWarning
-                  extension={magicResult.extension || selectedFile.suffix}
-                  detectedType={magicResult.mime_type || magicResult.description || "unknown"}
-                />
-              )}
-            </span>
-            <span className="text-muted-foreground">{t("Size", "Größe")}</span>
-            <span>{formatSize(selectedFile.size)}</span>
-            <span className="text-muted-foreground">{t("Path", "Pfad")}</span>
-            <span className="truncate text-xs" title={selectedFile.path}>{selectedFile.relative}</span>
-          </div>
-          {selectedFile && selectedFile.suffix && ['.cr2', '.cr3', '.nef', '.arw', '.dng'].includes(selectedFile.suffix) && (
-            <Badge variant="secondary" className="text-xs">RAW</Badge>
-          )}
-          {selectedFile && isVideoFile(selectedFile.suffix) && (
-            <div className="mt-3">
-              <video
-                src={convertFileSrc(selectedFile.path)}
-                controls
-                className="w-full max-h-64 rounded"
-                preload="metadata"
-              />
-            </div>
-          )}
-          {selectedFile && isAudioFile(selectedFile.suffix) && (
-            <audio src={convertFileSrc(selectedFile.path)} controls className="w-full mt-2" />
-          )}
-          {enrichedData?.exif?.megapixels != null && (enrichedData.exif.megapixels as number) > 6 && (
-            <p className="text-xs text-amber-500 mt-1">
-              {t("High resolution image \u2014 may take longer to load", "Hochaufl\u00f6sendes Bild \u2014 Laden kann l\u00e4nger dauern")}
-            </p>
-          )}
-          {enrichedData?.exif && Object.keys(enrichedData.exif).length > 0 && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs font-semibold">{t("EXIF", "EXIF")}</span>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs mt-1">
-                {enrichedData.exif.camera && <><span className="text-muted-foreground">{t("Camera", "Kamera")}</span><span className="truncate">{String(enrichedData.exif.camera)}</span></>}
-                {enrichedData.exif.lens && <><span className="text-muted-foreground">{t("Lens", "Objektiv")}</span><span className="truncate">{String(enrichedData.exif.lens)}</span></>}
-                {enrichedData.exif.iso != null && <><span className="text-muted-foreground">ISO</span><span>{String(enrichedData.exif.iso)}</span></>}
-                {enrichedData.exif.aperture && <><span className="text-muted-foreground">{t("Aperture", "Blende")}</span><span>f/{String(enrichedData.exif.aperture)}</span></>}
-                {enrichedData.exif.shutter && <><span className="text-muted-foreground">{t("Shutter", "Verschluss")}</span><span>{String(enrichedData.exif.shutter)}s</span></>}
-                {enrichedData.exif.focal_length && <><span className="text-muted-foreground">{t("Focal", "Brennweite")}</span><span>{String(enrichedData.exif.focal_length)}mm</span></>}
-                {enrichedData.exif.date_taken && <><span className="text-muted-foreground">{t("Date", "Datum")}</span><span className="truncate">{String(enrichedData.exif.date_taken)}</span></>}
-                {enrichedData.exif.megapixels != null && <><span className="text-muted-foreground">MP</span><span>{String(enrichedData.exif.megapixels)}</span></>}
-              </div>
-            </div>
-          )}
-          {enrichedData?.auto_tags && enrichedData.auto_tags.length > 0 && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs font-semibold">{t("Auto Tags", "Auto-Tags")}</span>
-              <div className="flex flex-wrap gap-1 mt-1">
-                {enrichedData.auto_tags.map(tag => (
-                  <Badge key={tag} variant="secondary" className="text-[9px]">{tag.replace(':', ': ')}</Badge>
-                ))}
-              </div>
-            </div>
-          )}
-          {enrichedData?.faces && enrichedData.faces.length > 0 && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs font-semibold">{t("People", "Personen")}</span>
-              <div className="mt-1 space-y-1">
-                {enrichedData.faces.map((face, i) => (
-                  <Badge key={i} variant="secondary" className="text-xs">{face.name}</Badge>
-                ))}
-              </div>
-            </div>
-          )}
-          {enrichedData?.colors && enrichedData.colors.length > 0 && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs font-semibold">{t("Colors", "Farben")}</span>
-              <div className="mt-1 flex gap-1">
-                {enrichedData.colors.map((c, i) => (
-                  <span key={i} className="inline-block h-4 w-4 rounded-full border" style={{ backgroundColor: c }} title={c} />
-                ))}
-              </div>
-            </div>
-          )}
-          {enrichedData?.has_duplicates && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs text-yellow-500 font-semibold">{t("Has duplicates", "Hat Duplikate")}</span>
-            </div>
-          )}
-          <div className="flex items-center justify-between mt-3 pt-3 border-t">
-            <span className="text-xs text-muted-foreground">{t("Flag", "Markierung")}</span>
-            <PickRejectBar
-              flagState={fileFlags[selectedFile.path] || "none"}
-              onFlag={(state) => setFlag(selectedFile.path, state)}
-              compact
-            />
-          </div>
-          <div className="mt-3 pt-3 border-t">
-            <span className="text-xs text-muted-foreground">{t("Tags", "Tags")}</span>
-            <div className="mt-1">
-              <TagInput
-                tags={fileTags[selectedFile.path] || []}
-                onChange={(tags) => updateFileTags(selectedFile.path, tags)}
-              />
-            </div>
-          </div>
-          {enrichedData?.auto_tags && enrichedData.auto_tags.length > 0 && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs text-muted-foreground">{t("Auto tags", "Auto-Tags")}</span>
-              <div className="mt-1">
-                <TagCloud
-                  tags={enrichedData.auto_tags}
-                  onTagClick={(tag) => {
-                    setTagFilter(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag])
-                  }}
-                  max={15}
-                />
-              </div>
-            </div>
-          )}
-          {enrichedData?.gps?.lat != null && enrichedData.gps.lon != null && (
-            <div className="mt-3 pt-3 border-t">
-              <span className="text-xs text-muted-foreground">{t("GPS", "GPS")}</span>
-              <div className="mt-1 text-xs text-muted-foreground">
-                {String(enrichedData.gps.lat)}, {String(enrichedData.gps.lon)}
-              </div>
-              <div className="mt-2 rounded overflow-hidden border">
-                <img
-                  src={`https://staticmap.openstreetmap.de/staticmap.php?center=${encodeURIComponent(String(enrichedData.gps.lat))},${encodeURIComponent(String(enrichedData.gps.lon))}&zoom=12&size=400x200&markers=${encodeURIComponent(String(enrichedData.gps.lat))},${encodeURIComponent(String(enrichedData.gps.lon))},red-pushpin`}
-                  alt={t("Map location", "Kartenposition")}
-                  className="w-full h-32 object-cover"
-                  width="400" height="200" loading="lazy" decoding="async"
-                />
-              </div>
-              <div className="mt-2">
-                <Button variant="outline" size="sm" onClick={() => {
-                  const lat = String(enrichedData.gps!.lat).replace(/deg|'|"/g, "").trim()
-                  const lon = String(enrichedData.gps!.lon).replace(/deg|'|"/g, "").trim()
-                  window.open(`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}&zoom=15`, "_blank")
-                }}>
-                <MapPin className="h-3 w-3 mr-1" />
-                {t("View on map", "Auf Karte zeigen")}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <div className="mt-3 pt-3 border-t">
-          <Button variant="outline" size="sm" onClick={() => {
-            if (selectedFile) setQuickRename({ path: selectedFile.path, name: selectedFile.name })
-          }}>
-            <Pencil className="h-3 w-3 mr-1" /> {t("Quick Rename", "Schnell umbenennen")}
-          </Button>
-          {quickRename && (
-            <div className="mt-2 flex gap-1">
-              <Input
-                value={quickRename.name}
-                onChange={e => setQuickRename(prev => prev ? {...prev, name: e.target.value} : null)}
-                className="text-xs h-7"
-                onKeyDown={async e => {
-                  if (e.key === "Enter" && quickRename) {
-                    await fileRename(quickRename.path, quickRename.name)
-                    setQuickRename(null)
-                    toast("success", t("Renamed", "Umbenannt"))
-                    const next = new Map(loadedPages)
-                    next.delete(page)
-                    setLoadedPages(next)
-                    loadedPagesRef.current = next
-                    loadPageData(page)
-                  }
-                }}
-                autoFocus
-              />
-              <Button size="sm" className="h-7" onClick={async () => {
-                if (quickRename) {
-                  await fileRename(quickRename.path, quickRename.name)
-                  setQuickRename(null)
-                  toast("success", t("Renamed", "Umbenannt"))
-                  const next = new Map(loadedPages)
-                  next.delete(page)
-                  setLoadedPages(next)
-                  loadedPagesRef.current = next
-                  loadPageData(page)
-                }
-              }}>{t("OK", "OK")}</Button>
-              <Button variant="ghost" size="sm" className="h-7" onClick={() => setQuickRename(null)}>
-                {t("Cancel", "Abbrechen")}
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-    )}
+        <LibraryDetailPanel
+          actionLoading={actionLoading}
+          enrichedData={enrichedData}
+          fileFlags={fileFlags}
+          fileTags={fileTags}
+          formatSize={formatSize}
+          healthScore={healthScore}
+          isAudioFile={isAudioFile}
+          isVideoFile={isVideoFile}
+          magicResult={magicResult}
+          metadataScore={metadataScore}
+          onClose={() => setSelectedFile(null)}
+          onQuickRenameChange={setQuickRename}
+          onSelectAutoTag={(tag) => {
+            setTagFilter(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag])
+          }}
+          onSetFlag={setFlag}
+          onSubmitQuickRename={submitRename}
+          onUpdateTags={updateFileTags}
+          quickRename={quickRename}
+          selectedFile={selectedFile}
+          t={t}
+        />
+      )}
 
       {/* Batch action bar */}
       {selectMode && selectedPaths.size > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-background border shadow-lg rounded-lg px-4 py-2 flex items-center gap-3 z-40">
-          <span className="text-sm font-medium">{selectedPaths.size} {t("selected", "ausgewählt")}</span>
-
-          <Button variant="destructive" size="sm" onClick={async () => {
-            if (!confirm(t(`Delete ${selectedPaths.size} files?`, `${selectedPaths.size} Dateien löschen?`))) return
-            for (const path of selectedPaths) {
-              try { await fileDelete(path) } catch (e) { console.error(e) }
-            }
-            toast("success", t(`Deleted ${selectedPaths.size} files`, `${selectedPaths.size} Dateien gelöscht`))
-            setSelectedPaths(new Set())
-            loadPageData(page)
-          }}>
-            <Trash2 className="h-3 w-3 mr-1" /> {t("Delete selected", "Auswahl löschen")}
-          </Button>
-
-          <Input value={batchTagInput} onChange={e => setBatchTagInput(e.target.value)}
-            placeholder={t("Add tag to selected...", "Tag zu Auswahl hinzufügen...")}
-            className="text-xs w-40"
-            onKeyDown={e => {
-              if (e.key === "Enter" && batchTagInput.trim()) {
-                const tag = batchTagInput.trim().toLowerCase()
-                const newTags = {...fileTags}
-                selectedPaths.forEach(p => {
-                  if (!newTags[p]) newTags[p] = []
-                  if (!newTags[p].includes(tag)) newTags[p] = [...newTags[p], tag]
-                })
-                setFileTags(newTags)
-                localStorage.setItem("library_file_tags", JSON.stringify(newTags))
-                const tagSet = new Set<string>()
-                Object.values(newTags).forEach(ts => ts.forEach(t => tagSet.add(t)))
-                setAllTags(Array.from(tagSet).sort())
-                localStorage.setItem("library_tags", JSON.stringify(Array.from(tagSet).sort()))
-                setBatchTagInput("")
-                toast("success", t("Tag added", "Tag hinzugefügt"))
-              }
-            }} />
-
-          <StarRating value={0} size="sm" onChange={(v) => {
-            const newRatings = {...ratings}
-            selectedPaths.forEach(p => { newRatings[p] = v })
-            setRatings(newRatings)
-            localStorage.setItem("library_ratings", JSON.stringify(newRatings))
-          }} />
-
-          <Button size="sm" variant="outline" onClick={() => {
-            const newFlags = { ...fileFlags }
-            selectedPaths.forEach(path => { newFlags[path] = "pick" })
-            setFileFlags(newFlags)
-            localStorage.setItem("library_flags", JSON.stringify(newFlags))
-          }}>
-            <Check className="h-3 w-3 mr-1 text-green-500" /> {t("Pick all", "Alle wählen")}
-          </Button>
-
-          <Button size="sm" variant="outline" onClick={() => {
-            const newFlags = { ...fileFlags }
-            selectedPaths.forEach(path => { newFlags[path] = "reject" })
-            setFileFlags(newFlags)
-            localStorage.setItem("library_flags", JSON.stringify(newFlags))
-          }}>
-            <X className="h-3 w-3 mr-1 text-red-500" /> {t("Reject all", "Alle ablehnen")}
-          </Button>
-
-          <Button size="sm" variant="outline" onClick={() => handleReveal(Array.from(selectedPaths)[0])}>
-            <FolderOpen className="h-3 w-3 mr-1" /> {t("Reveal", "Zeigen")}
-          </Button>
-
-          <Button size="sm" variant="outline" onClick={() => setShowEmailShare(true)}>
-            <Mail className="h-3 w-3 mr-1" /> {t("Share", "Teilen")}
-          </Button>
-
-          <Button size="sm" variant="outline" onClick={async () => {
-            toast("info", t(`Exporting ${selectedPaths.size} files...`, `Exportiere ${selectedPaths.size} Dateien...`))
-            const paths = Array.from(selectedPaths)
-            for (const path of paths) {
-              const outPath = path.replace(/\.[^.]+$/, "_export.jpg")
-              try { await fileExport(path, outPath, 2048, 85) } catch {}
-            }
-            toast("success", t("Export complete", "Export abgeschlossen"))
-          }}>
-            <Download className="h-3 w-3 mr-1" /> {t("Export selected", "Auswahl exportieren")}
-          </Button>
-
-          <Button variant="outline" size="sm" onClick={() => {
-            navigate("/organize", { state: { preselectedFiles: Array.from(selectedPaths) } })
-          }}>
-            <FolderSync className="h-3 w-3 mr-1" /> {t("Organize selected", "Auswahl organisieren")}
-          </Button>
-
-          <Button size="sm" variant="outline" onClick={() => setSelectedPaths(new Set())}>
-            {t("Clear", "Löschen")}
-          </Button>
-        </div>
+        <LibraryBatchActionBar
+          applyBatchFlag={applyBatchFlag}
+          applyBatchRating={applyBatchRating}
+          applyBatchTag={applyBatchTag}
+          batchActionLoading={batchActionLoading}
+          batchTagInput={batchTagInput}
+          onBatchDelete={handleBatchDeleteDialog}
+          onBatchTagInputChange={setBatchTagInput}
+          onClear={() => setSelectedPaths(new Set())}
+          onExport={exportSelected}
+          onOrganize={() => navigate("/organize", {
+            state: {
+              organizeSelection: {
+                sourceRoot: rootDir,
+                selectedPaths: Array.from(selectedPaths),
+              },
+            },
+          })}
+          onRevealFirst={() => handleReveal(Array.from(selectedPaths)[0])}
+          onShare={() => setShowEmailShare(true)}
+          selectedCount={selectedPaths.size}
+          t={t}
+        />
       )}
 
       {/* Empty states */}
@@ -1547,17 +1477,24 @@ export default function LibraryPage() {
       <Dialog open={!!deleteDialog} onOpenChange={() => setDeleteDialog(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t("Delete file?", "Datei löschen?")}</DialogTitle>
+            <DialogTitle>
+              {deleteDialog?.count === 1
+                ? t("Delete file?", "Datei löschen?")
+                : t(`Delete ${deleteDialog?.count ?? 0} files?`, `${deleteDialog?.count ?? 0} Dateien löschen?`)}
+            </DialogTitle>
             <DialogDescription>
-              {t(`Move "${deleteDialog?.name}" to trash? This can be undone from your system trash.`,
-                 `"${deleteDialog?.name}" in den Papierkorb verschieben? Kann aus dem Papierkorb wiederhergestellt werden.`)}
+              {deleteDialog?.count === 1
+                ? t(`Move "${deleteDialog?.names[0] ?? ""}" to trash? This can be undone from your system trash.`,
+                   `"${deleteDialog?.names[0] ?? ""}" in den Papierkorb verschieben? Kann aus dem Papierkorb wiederhergestellt werden.`)
+                : t(`Move ${deleteDialog?.count ?? 0} selected files to trash? This can be undone from your system trash.`,
+                   `${deleteDialog?.count ?? 0} ausgewählte Dateien in den Papierkorb verschieben? Kann aus dem Papierkorb wiederhergestellt werden.`)}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setDeleteDialog(null)}>
               {t("Cancel", "Abbrechen")}
             </Button>
-            <Button variant="destructive" size="sm" onClick={handleDeleteConfirm}>
+            <Button variant="destructive" size="sm" onClick={handleDeleteConfirm} disabled={batchActionLoading === "delete"}>
               {t("Move to trash", "In Papierkorb")}
             </Button>
           </DialogFooter>
@@ -1584,12 +1521,21 @@ export default function LibraryPage() {
             <Button variant="outline" size="sm" onClick={() => setRenameDialog(null)}>
               {t("Cancel", "Abbrechen")}
             </Button>
-            <Button variant="default" size="sm" onClick={handleRenameConfirm} disabled={!renameValue.trim() || renameValue === renameDialog?.name}>
+            <Button variant="default" size="sm" onClick={handleRenameConfirm} disabled={!renameValue.trim() || renameValue === renameDialog?.name || actionLoading === renameDialog?.path}>
               {t("Rename", "Umbenennen")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SaveCollectionDialog
+        collectionName={collectionName}
+        open={collectionDialogOpen}
+        onCollectionNameChange={setCollectionName}
+        onOpenChange={setCollectionDialogOpen}
+        onSave={saveSmartCollection}
+        t={t}
+      />
 
       {/* Slideshow */}
       {slideshowOpen && (

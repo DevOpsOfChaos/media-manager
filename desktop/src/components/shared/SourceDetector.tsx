@@ -3,7 +3,7 @@ import { useT } from "@/lib/i18n"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FolderOpen, Smartphone, Camera, HardDrive, Clock } from "lucide-react"
-import type { LibraryBrowsePaginatedResult } from "@/lib/tauri-bridge"
+import { libraryBrowsePaginated, type LibraryBrowsePaginatedResult } from "@/lib/tauri-bridge"
 
 interface DetectedSource {
   type: "device" | "recent" | "favorite"
@@ -34,13 +34,16 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
   const t = useT()
   const [sources, setSources] = useState<DetectedSource[]>([])
   const [scanning, setScanning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     loadSuggestions()
   }, [])
 
   const loadSuggestions = async () => {
+    if (scanning) return
     setScanning(true)
+    setError(null)
     const items: DetectedSource[] = []
 
     try {
@@ -51,22 +54,25 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
           path: dir, info: t("Recently used", "Kürzlich genutzt"), icon: "folder"
         })
       }
-    } catch {}
+    } catch {
+      setError(t("Recent source suggestions could not be loaded.", "Letzte Quellvorschläge konnten nicht geladen werden."))
+    }
 
-    try {
-      const fav: Record<string, boolean> = JSON.parse(localStorage.getItem("sidebar_favorites") || "{}")
-      if (fav.organize) {
-        items.push({
-          type: "favorite", label: "Organize Favorite", path: "", info: "", icon: "folder"
-        })
-      }
-    } catch {}
+    const defaultSource = localStorage.getItem("default_source_dir") || ""
+    if (defaultSource && !items.some(item => item.path === defaultSource)) {
+      items.push({
+        type: "favorite",
+        label: t("Default source", "Standardquelle"),
+        path: defaultSource,
+        info: t("Saved in settings", "In Einstellungen gespeichert"),
+        icon: "folder",
+      })
+    }
 
     try {
       const drives = ['D:\\', 'E:\\', 'F:\\', 'G:\\']
       for (const drive of drives) {
         try {
-          const { libraryBrowsePaginated } = await import("@/lib/tauri-bridge")
           const r: LibraryBrowsePaginatedResult | null = await libraryBrowsePaginated({
             root_dir: drive + 'DCIM',
             page: 0, page_size: 1, max_depth: 1,
@@ -80,37 +86,53 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
               icon: "camera"
             })
           }
-        } catch {}
+        } catch {
+          // Drive is not present or not readable.
+        }
       }
-    } catch {}
+    } catch (e) {
+      setError(String(e).split("\n")[0].slice(0, 200))
+    }
 
     setSources(items)
     setScanning(false)
+  }
+
+  const chooseSource = (path: string, remember = true) => {
+    onChange(path)
+    if (remember && path.trim()) saveRecent(path.trim())
+  }
+
+  const chooseTarget = (path: string) => {
+    onTargetChange?.(path)
   }
 
   const browseFolder = async (target: "source" | "target") => {
     try {
       const { open } = await import("@tauri-apps/plugin-dialog")
       const selected = await open({ directory: true })
-      if (selected && typeof selected === "string") {
-        if (target === "source") onChange(selected)
-        else onTargetChange?.(selected)
+      const dir = Array.isArray(selected) ? selected[0] : selected
+      if (dir && typeof dir === "string") {
+        if (target === "source") chooseSource(dir)
+        else chooseTarget(dir)
       }
-    } catch {}
+    } catch {
+      setError(t("Folder picker is not available in this runtime.", "Die Ordnerauswahl ist in dieser Laufzeit nicht verfügbar."))
+    }
   }
 
   const iconMap = { phone: Smartphone, camera: Camera, drive: HardDrive, folder: FolderOpen }
 
   return (
     <div className="space-y-4">
-      {sources.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-muted-foreground">{t("Suggested sources", "Vorgeschlagene Quellen")}</p>
+      <div className="space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">{t("Suggested sources", "Vorgeschlagene Quellen")}</p>
+        {sources.length > 0 ? (
           <div className="space-y-1">
             {sources.map((s, i) => {
               const Icon = iconMap[s.icon]
               return (
-                <button key={i} onClick={() => { onChange(s.path); saveRecent(s.path) }}
+                <button key={i} onClick={() => chooseSource(s.path)}
                   className={`w-full flex items-center gap-3 p-3 rounded-lg border text-left transition-colors ${
                     value === s.path ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30'
                   }`}>
@@ -124,16 +146,33 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
               )
             })}
           </div>
-          <button onClick={loadSuggestions} className="text-[10px] text-muted-foreground hover:text-foreground">
-            <Clock className="h-3 w-3 inline mr-1" /> {scanning ? t("Scanning...", "Suche...") : t("Refresh", "Aktualisieren")}
-          </button>
-        </div>
+        ) : (
+          <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+            {scanning
+              ? t("Scanning recent folders and removable drives...", "Suche letzte Ordner und Wechsellaufwerke...")
+              : t("No suggestions found yet. Use Browse or type a path manually.", "Noch keine Vorschläge gefunden. Nutze Durchsuchen oder gib einen Pfad manuell ein.")}
+          </p>
+        )}
+        <button onClick={loadSuggestions} disabled={scanning} className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50">
+          <Clock className="h-3 w-3 inline mr-1" /> {scanning ? t("Scanning...", "Suche...") : t("Refresh", "Aktualisieren")}
+        </button>
+      </div>
+
+      {error && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {error}
+        </p>
       )}
 
       <div className="space-y-2">
         <label className="text-sm font-medium">{t("Source directory", "Quellverzeichnis")}</label>
         <div className="flex gap-2">
-          <Input value={value} onChange={e => onChange(e.target.value)} placeholder="G:\Bilder_unsortiert" className="text-sm" />
+          <Input
+            value={value}
+            onChange={e => chooseSource(e.target.value, false)}
+            placeholder={t("Select or type source directory", "Quellverzeichnis auswählen oder eingeben")}
+            className="text-sm"
+          />
           <Button variant="outline" size="icon" onClick={() => browseFolder("source")}><FolderOpen className="h-4 w-4" /></Button>
         </div>
       </div>
@@ -142,8 +181,12 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
         <div className="space-y-2">
           <label className="text-sm font-medium">{t("Target directory", "Zielverzeichnis")}</label>
           <div className="flex gap-2">
-            <Input value={targetValue || ""} onChange={e => onTargetChange?.(e.target.value)}
-              placeholder={localStorage.getItem("default_source_dir") || "G:\Medienspeicher"} className="text-sm" />
+            <Input
+              value={targetValue || ""}
+              onChange={e => chooseTarget(e.target.value)}
+              placeholder={t("Select or type target directory", "Zielverzeichnis auswählen oder eingeben")}
+              className="text-sm"
+            />
             <Button variant="outline" size="icon" onClick={() => browseFolder("target")}><FolderOpen className="h-4 w-4" /></Button>
           </div>
         </div>

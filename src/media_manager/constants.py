@@ -31,37 +31,44 @@ TOAST_DURATION = 4000
 DEBOUNCE_DELAY = 300
 
 DATE_TAG_PRIORITY = [
-    # Primary EXIF date tags (camera capture date)
+    # Original capture tags. Grouped names come first because ExifTool can
+    # expose the same short tag name from multiple metadata families.
+    "EXIF:DateTimeOriginal",
     "DateTimeOriginal",
-    "SubSecDateTimeOriginal",  # RAW files (CR2, NEF, ARW)
-    "EXIF:DateTimeOriginal",  # Sometimes with prefix even without -G0:1
-    "MakerNotes:DateTimeOriginal",  # Camera-specific maker notes
+    "EXIF:SubSecDateTimeOriginal",
+    "SubSecDateTimeOriginal",
+    "XMP:DateTimeOriginal",
+    "MakerNotes:DateTimeOriginal",
+    "RIFF:DateTimeOriginal",
+    # Creation tags from camera/image metadata.
+    "EXIF:CreateDate",
     "CreateDate",
+    "XMP:CreateDate",
+    "EXIF:DateCreated",
     "DateCreated",
+    "XMP:DateCreated",
+    "IPTC:DateCreated",
+    "EXIF:DigitalCreationDate",
     "DigitalCreationDate",
-    # Media-specific
+    "IPTC:DigitalCreationDate",
+    # Video/container capture tags. These must beat File:* timestamps.
+    "QuickTime:CreationDate",
+    "QuickTime:CreateDate",
+    "QuickTime:MediaCreateDate",
+    "QuickTime:TrackCreateDate",
+    "QuickTime:ContentCreateDate",
+    "Keys:CreationDate",
+    "ItemList:CreationDate",
+    "CreationDate",
     "MediaCreateDate",
     "TrackCreateDate",
     "ContentCreateDate",
-    # Video date tags
-    "CreationDate",
     "MediaDate",
     "EncodedDate",
-    # Fallbacks (modification date)
+    # Last-resort metadata/file timestamps. These are not capture dates.
     "ModifyDate",
+    "File:FileModifyDate",
     "FileModifyDate",
-    # XMP
-    "XMP:DateTimeOriginal",
-    "XMP:CreateDate",
-    "XMP:DateCreated",
-    # IPTC
-    "IPTC:DateCreated",
-    "IPTC:DigitalCreationDate",
-    # QuickTime/MP4
-    "QuickTime:CreateDate",
-    "QuickTime:MediaCreateDate",
-    # RIFF/AVI
-    "RIFF:DateTimeOriginal",
-    # Windows
+    "File:FileCreateDate",
     "FileCreateDate",
 ]

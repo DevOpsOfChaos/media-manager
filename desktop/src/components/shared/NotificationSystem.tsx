@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification"
+import { isTauriAppAvailable } from "@/lib/tauri-bridge"
 
 function formatSuccessBody(detail: string | undefined): string {
   if (detail === "success" || !detail) return "Completed successfully"
@@ -25,6 +26,8 @@ function formatSuccessBody(detail: string | undefined): string {
 
 export function NotificationSystem() {
   useEffect(() => {
+    if (!isTauriAppAvailable()) return
+
     const setup = async () => {
       let permitted = await isPermissionGranted()
       if (!permitted) {

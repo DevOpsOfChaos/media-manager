@@ -89,10 +89,27 @@ def _build_entries(result: PeopleScanResult) -> list[dict]:
 def _build_result_payload(result: PeopleScanResult | None, files_to_scan: list[Path],
                           skipped_count: int, total_files: int, incremental: bool, cache_path: Path) -> dict:
     r = result
+    capabilities = {
+        "face_detection": r.detection_available if r else False,
+        "named_person_matching": r.matching_available if r else False,
+        "unknown_face_grouping": r.unknown_grouping_available if r else False,
+    }
     return {
         "kind": "scan_result",
+        "status": r.status if r else "ok",
+        "backend": r.backend if r else None,
+        "backend_requested": r.backend_requested if r else None,
+        "backend_available": r.backend_available if r else False,
+        "dlib_available": r.dlib_available if r else False,
+        "face_recognition_available": r.face_recognition_available if r else False,
+        "opencv_available": r.opencv_available if r else False,
+        "yunet_available": r.yunet_available if r else False,
+        "strong_backend_available": (r.dlib_available or r.face_recognition_available) if r else False,
+        "capabilities": capabilities,
+        "next_action": r.next_action if r else None,
+        "errors": list(r.errors) if r else [],
         "incremental": incremental,
-        "scanned_files": len(files_to_scan),
+        "scanned_files": r.scanned_files if r else len(files_to_scan),
         "skipped_files": skipped_count,
         "total_files": total_files,
         "total_faces": r.face_count if r else 0,
@@ -196,6 +213,22 @@ def cmd_scan() -> int:
 
     # Save cache with summary
     cache["scan_summary"] = {
+        "status": result.status,
+        "backend": result.backend,
+        "backend_requested": result.backend_requested,
+        "backend_available": result.backend_available,
+        "dlib_available": result.dlib_available,
+        "face_recognition_available": result.face_recognition_available,
+        "opencv_available": result.opencv_available,
+        "yunet_available": result.yunet_available,
+        "strong_backend_available": result.dlib_available or result.face_recognition_available,
+        "capabilities": {
+            "face_detection": result.detection_available,
+            "named_person_matching": result.matching_available,
+            "unknown_face_grouping": result.unknown_grouping_available,
+        },
+        "next_action": result.next_action,
+        "errors": list(result.errors),
         "total_faces": result.face_count,
         "matched_faces": result.matched_faces,
         "unknown_faces": result.unknown_faces,

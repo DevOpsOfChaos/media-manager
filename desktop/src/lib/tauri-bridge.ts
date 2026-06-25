@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import type {
   OrganizePlannerOptions,
   OrganizePreviewResponse,
@@ -10,6 +10,16 @@ import type {
   UndoExecutionResult,
   GuiSettings,
 } from "@/types"
+
+export function isTauriAppAvailable(): boolean {
+  if (typeof window === "undefined") return false
+  if (isTauri()) return true
+  const globalWindow = window as typeof window & {
+    __TAURI__?: unknown
+    __TAURI_INTERNALS__?: unknown
+  }
+  return Boolean(globalWindow.__TAURI__ || globalWindow.__TAURI_INTERNALS__)
+}
 
 // ── Settings ──
 
@@ -26,6 +36,25 @@ export async function settingsWrite(settings: GuiSettings): Promise<GuiSettings>
 /** Reset GUI settings to factory defaults. */
 export async function settingsReset(): Promise<GuiSettings> {
   return invoke("settings_reset")
+}
+
+export async function getHomeDir(): Promise<string> {
+  return invoke("get_home_dir")
+}
+
+export async function pathExists(path: string): Promise<boolean> {
+  return invoke("path_exists", { path })
+}
+
+export interface ClearCacheResult {
+  status: string
+  cleared: boolean
+  path: string
+  bytes_removed: number
+}
+
+export async function clearCache(): Promise<ClearCacheResult> {
+  return invoke("clear_cache")
 }
 
 // ── Organize ──
@@ -115,6 +144,22 @@ export interface PeopleScanConfig {
 
 export interface PeopleScanResult {
   kind: string
+  status?: string
+  backend?: string | null
+  backend_requested?: string | null
+  backend_available?: boolean
+  dlib_available?: boolean
+  face_recognition_available?: boolean
+  opencv_available?: boolean
+  yunet_available?: boolean
+  strong_backend_available?: boolean
+  capabilities?: {
+    face_detection: boolean
+    named_person_matching: boolean
+    unknown_face_grouping: boolean
+  }
+  next_action?: string | null
+  errors?: Array<{ path?: string; error: string }>
   incremental: boolean
   scanned_files: number
   skipped_files: number
@@ -352,6 +397,12 @@ export interface RuntimeDiagnostics {
   python_version?: string
   media_manager_import?: { ok: boolean; error?: string }
   bridge_settings_import?: { ok: boolean; error?: string }
+  dependencies?: {
+    required: DiagnosticCheck[]
+    features: DiagnosticCheck[]
+    required_ok: boolean
+    feature_warning_count: number
+  }
   settings_path?: string
   settings_file_exists?: boolean
   gpu?: {
@@ -367,6 +418,20 @@ export interface RuntimeDiagnostics {
     disk_total_gb: number | null
   }
   exiftool_version?: string | null
+  exiftool?: {
+    ok: boolean
+    path: string | null
+    version: string | null
+    error: string | null
+  }
+}
+
+export interface DiagnosticCheck {
+  name: string
+  module: string
+  ok: boolean
+  version: string | null
+  error?: string
 }
 
 /** Collect runtime diagnostics: Python version, imports, settings, GPU support. */
@@ -413,6 +478,11 @@ export async function renameApply(options: {
   source_dir: string
   pattern?: string
   recursive?: boolean
+  include_hidden?: boolean
+  follow_symlinks?: boolean
+  include_patterns?: string[]
+  exclude_patterns?: string[]
+  date_source?: string
 }): Promise<RenameApplyResponse> {
   return invoke("rename_apply", { options })
 }
@@ -508,6 +578,8 @@ export async function doctorCheck(options: {
   source_dirs: string[]
   target_root?: string
   recursive?: boolean
+  include_patterns?: string[]
+  exclude_patterns?: string[]
 }): Promise<DoctorReport> {
   return invoke("doctor_check", { options })
 }
@@ -607,6 +679,19 @@ export async function fileDelete(path: string): Promise<{ status: string; path: 
 /** Rename a file to a new name within the same directory. */
 export async function fileRename(path: string, newName: string): Promise<{ status: string; old_path: string; new_path: string; new_name: string }> {
   return invoke("file_rename", { options: { path, new_name: newName } })
+}
+
+export interface FileBatchCopyResult {
+  results: Array<{ path: string; target?: string; status: "copied" | "skipped" | "error"; error?: string }>
+  total: number
+  copied: number
+  skipped: number
+  errors: number
+}
+
+/** Copy files into a target directory without overwriting existing files. */
+export async function fileBatchCopy(paths: string[], targetDir: string): Promise<FileBatchCopyResult> {
+  return invoke("file_batch_copy", { options: { paths, target_dir: targetDir } })
 }
 
 /** Resize and export an image to a new file. */

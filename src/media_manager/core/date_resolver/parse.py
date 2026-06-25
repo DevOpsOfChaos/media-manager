@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 DATE_FORMATS = (
@@ -32,8 +33,11 @@ TRUNCATED_FORMATS = (
 
 def _normalize_datetime_value(value: str) -> str:
     cleaned = value.strip()
+    if cleaned.endswith(" UTC"):
+        cleaned = cleaned[:-4] + "+00:00"
     if cleaned.endswith("Z"):
-        return cleaned[:-1] + "+00:00"
+        cleaned = cleaned[:-1] + "+00:00"
+    cleaned = re.sub(r"(\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+([+-]\d{2}:?\d{2})$", r"\1\2", cleaned)
     return cleaned
 
 

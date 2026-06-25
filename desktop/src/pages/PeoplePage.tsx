@@ -10,9 +10,10 @@ import { Switch } from "@/components/ui/switch"
 import { peopleCatalogList, peoplePersonRename, peoplePersonCreate, peoplePersonReassign, peoplePersonMerge, peopleScan, peopleScanStatus, peopleFaceIgnore, peopleFaceAge, peopleFaceFeedback, type PersonEntry, type CatalogListResponse } from "@/lib/tauri-bridge"
 import { useProgress } from "@/lib/progress-context"
 import { convertFileSrc } from "@tauri-apps/api/core"
+import { open } from "@tauri-apps/plugin-dialog"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { toast } from "@/lib/toast"
- import { Users, User, Pencil, UserPlus, ArrowLeft, X, Check, ImageOff, GitMerge, MoreHorizontal, EyeOff, Zap, FolderOpen, Loader2 } from "lucide-react"
+import { Users, User, Pencil, UserPlus, ArrowLeft, X, Check, ImageOff, GitMerge, MoreHorizontal, EyeOff, Zap, FolderOpen, Loader2, ScanFace } from "lucide-react"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
 
@@ -49,15 +50,15 @@ function friendlyPeopleError(err: unknown): string {
   if (msg.includes("already exists")) return t("A person with that name already exists.", "Eine Person mit diesem Namen existiert bereits.")
   return String(err).split("\n")[0].slice(0, 200)
 }
-  const [catalogPath, setCatalogPath] = useState(() => localStorage.getItem("people_catalog_path") || "")
+  const [catalogPath, setCatalogPathState] = useState(() => localStorage.getItem("people_catalog_path") || "")
   const [enabled, setEnabled] = useState(() => localStorage.getItem("people_scan_enabled") === "true")
   const [catalog, setCatalog] = useState<CatalogListResponse | null>(null)
   const [_loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [sourceDir, _setSourceDir] = useState(() => localStorage.getItem("people_scan_source") || "")
-  const [_scanResult, setScanResult] = useState<any>(null)
-  const [_lastScanTime, setLastScanTime] = useState<string | null>(null)
-  const [_scanStatus, setScanStatus] = useState<any>(null)
+  const [sourceDir, setSourceDirState] = useState(() => localStorage.getItem("people_scan_source") || "")
+  const [scanResult, setScanResult] = useState<any>(null)
+  const [lastScanTime, setLastScanTime] = useState<string | null>(null)
+  const [scanStatus, setScanStatus] = useState<any>(null)
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const [showHint, dismissHint] = useFirstRunHint("people")
 
@@ -85,12 +86,9 @@ function friendlyPeopleError(err: unknown): string {
   // Face swipe review
   const [showFaceSwiper, setShowFaceSwiper] = useState(false)
 
-  // Quality filter
-  const [qualityFilter, setQualityFilter] = useState<"all" | "usable" | "high">("all")
-
   // People search / sort / hide empty
   const [peopleSearch, setPeopleSearch] = useState("")
-  const [peopleSort, setPeopleSort] = useState<"name" | "faces" | "recent">("name")
+  const [peopleSort, setPeopleSort] = useState<"name" | "faces">("name")
   const [hideEmpty, setHideEmpty] = useState(true)
 
   // Training feedback stats
@@ -105,6 +103,53 @@ function friendlyPeopleError(err: unknown): string {
 
   // Age estimation cache
   const [cacheInfo, setCacheInfo] = useState<string | null>(null)
+
+  const setCatalogPath = useCallback((value: string) => {
+    setCatalogPathState(value)
+    localStorage.setItem("people_catalog_path", value)
+    setError(null)
+    if (!value.trim()) {
+      setCatalog(null)
+      setSelectedPerson(null)
+      setModalImage(null)
+      setShowReassign(false)
+    }
+  }, [])
+
+  const browseCatalogPath = useCallback(async () => {
+    try {
+      const selected = await open({
+        directory: false,
+        multiple: false,
+        title: t("Select people catalog", "Personen-Katalog auswählen"),
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      })
+      if (selected && typeof selected === "string") setCatalogPath(selected)
+    } catch {
+      // Dialog may be unavailable in non-Tauri development mode.
+    }
+  }, [setCatalogPath, t])
+
+  const setSourceDir = useCallback((value: string) => {
+    setSourceDirState(value)
+    localStorage.setItem("people_scan_source", value)
+    setEnabled(false)
+    localStorage.setItem("people_scan_enabled", "false")
+    setScanResult(null)
+    setScanStatus(null)
+    setLastScanTime(null)
+    setCacheInfo(null)
+    setError(null)
+  }, [])
+
+  const browseSourceDir = useCallback(async () => {
+    try {
+      const selected = await open({ directory: true, multiple: false, title: t("Select source directory", "Quellverzeichnis auswählen") })
+      if (selected && typeof selected === "string") setSourceDir(selected)
+    } catch {
+      // Dialog may be unavailable in non-Tauri development mode.
+    }
+  }, [setSourceDir, t])
 
   const [ageCache, setAgeCache] = useState<Record<string, { bracket: string; confidence: number }>>({})
   const fetchAge = useCallback(async (facePath: string) => {
@@ -137,14 +182,19 @@ function friendlyPeopleError(err: unknown): string {
       await peopleFaceIgnore({ action, face_id: faceId, catalog_dir: catalogDir })
       if (action === "add") setIgnoredFaces(prev => [...prev, faceId])
       else setIgnoredFaces(prev => prev.filter(f => f !== faceId))
-    } catch { /* ignore */ }
+    } catch (e) {
+      setError(friendlyPeopleError(e))
+    }
   }
 
   const loadCatalog = useCallback(async () => {
-    if (!catalogPath) return
+    if (!catalogPath.trim()) {
+      setCatalog(null)
+      return
+    }
     void setLoading(true)
     try {
-      const data = await peopleCatalogList({ catalog_path: catalogPath })
+      const data = await peopleCatalogList({ catalog_path: catalogPath.trim() })
       setCatalog(data)
     } catch (e) { setError(friendlyPeopleError(e)) }
     finally { void setLoading(false) }
@@ -153,30 +203,50 @@ function friendlyPeopleError(err: unknown): string {
   useEffect(() => { loadCatalog() }, [loadCatalog])
 
   useEffect(() => {
+    if (!catalog || !selectedPerson) return
+    const refreshedPerson = catalog.people.find(person => person.person_id === selectedPerson.person_id)
+    if (!refreshedPerson) {
+      setSelectedPerson(null)
+      setModalImage(null)
+      setShowReassign(false)
+      return
+    }
+    setSelectedPerson(refreshedPerson)
+  }, [catalog, selectedPerson?.person_id])
+
+  useEffect(() => {
     if (selectedPerson?.source_paths[0]) {
       fetchAge(selectedPerson.source_paths[0])
     }
   }, [selectedPerson, fetchAge])
 
   const handleToggle = async (checked: boolean) => {
-    setEnabled(checked)
-    localStorage.setItem("people_scan_enabled", String(checked))
     if (!checked) {
+      setEnabled(false)
+      localStorage.setItem("people_scan_enabled", "false")
       if (pollingRef.current) clearInterval(pollingRef.current)
       return
     }
-    if (!sourceDir) {
+
+    const normalizedSourceDir = sourceDir.trim()
+    if (!normalizedSourceDir) {
       setError(t("Please set a source directory first", "Bitte zuerst ein Quellverzeichnis festlegen"))
+      setEnabled(false)
+      localStorage.setItem("people_scan_enabled", "false")
       return
     }
-    localStorage.setItem("people_scan_source", sourceDir)
+
+    setEnabled(true)
+    localStorage.setItem("people_scan_enabled", "true")
+    localStorage.setItem("people_scan_source", normalizedSourceDir)
     localStorage.setItem("people_scan_catalog", catalogPath)
     setLoading(true)
     setError(null)
+    setCacheInfo(null)
     startProgress(t("Scanning for faces...", "Suche nach Gesichtern..."), 100)
     try {
       const result = await peopleScan({
-        source_dirs: [sourceDir],
+        source_dirs: [normalizedSourceDir],
         catalog_path: catalogPath || undefined,
         incremental: true,
         tolerance: 0.6,
@@ -184,10 +254,22 @@ function friendlyPeopleError(err: unknown): string {
       updateProgress(100)
       setScanResult(result)
       setLastScanTime(new Date().toLocaleTimeString())
+      if (result.status === "backend_missing") {
+        setEnabled(false)
+        localStorage.setItem("people_scan_enabled", "false")
+        setError(result.next_action || t("Face recognition backend is not installed.", "Gesichtserkennungs-Backend ist nicht installiert."))
+        setCacheInfo(null)
+        return
+      }
       setCacheInfo(t("Scan cached \u2014 next scan will be instant for unchanged files", "Scan gecached \u2014 n\u00E4chster Scan ist sofort f\u00FCr unver\u00E4nderte Dateien"))
-      const status = await peopleScanStatus({ source_dirs: [sourceDir] })
+      const status = await peopleScanStatus({ source_dirs: [normalizedSourceDir] })
       setScanStatus(status)
-    } catch (e) { setError(friendlyPeopleError(e)) }
+      if (catalogPath) void loadCatalog()
+    } catch (e) {
+      setEnabled(false)
+      localStorage.setItem("people_scan_enabled", "false")
+      setError(friendlyPeopleError(e))
+    }
     finally { setTimeout(() => finishProgress(), 500); setLoading(false) }
   }
 
@@ -241,17 +323,21 @@ function friendlyPeopleError(err: unknown): string {
       if (result.stats) {
         setTrainingStats({ confirmations: result.stats.confirmations, rejections: result.stats.rejections, total: result.stats.total_feedback })
       }
-    } catch { /* ignore */ }
+    } catch (e) {
+      setError(friendlyPeopleError(e))
+    }
   }
 
   // ── Filtering / sorting ──
-  const filteredPeople = catalog?.people.filter(p =>
-    !peopleSearch || p.name.toLowerCase().includes(peopleSearch.toLowerCase())
-  ) ?? []
+  const normalizedPeopleSearch = peopleSearch.trim().toLowerCase()
+  const filteredPeople = catalog?.people.filter(p => {
+    if (!normalizedPeopleSearch) return true
+    return p.name.toLowerCase().includes(normalizedPeopleSearch) ||
+      p.aliases?.some(alias => alias.toLowerCase().includes(normalizedPeopleSearch))
+  }) ?? []
   const sortedPeople = [...filteredPeople].sort((a, b) => {
-    if (peopleSort === "name") return a.name.localeCompare(b.name)
-    if (peopleSort === "faces") return b.face_count - a.face_count
-    return 0
+    if (peopleSort === "faces") return (b.face_count - a.face_count) || a.name.localeCompare(b.name)
+    return a.name.localeCompare(b.name)
   })
   const displayPeople = hideEmpty ? sortedPeople.filter(p => p.face_count > 0) : sortedPeople
 
@@ -263,7 +349,18 @@ function friendlyPeopleError(err: unknown): string {
           title={t("People", "Personen")}
           subtitle={t("Recognized people from your photo library.", "Erkannte Personen aus Ihrer Fotobibliothek.")}
         >
-          <Input value={catalogPath} onChange={e => { setCatalogPath(e.target.value); localStorage.setItem("people_catalog_path", e.target.value) }} placeholder={t("catalog.json", "catalog.json")} className="text-xs w-48" />
+          <div className="flex items-center gap-2">
+            <Input
+              value={catalogPath}
+              onChange={e => setCatalogPath(e.target.value)}
+              placeholder={t("catalog.json", "catalog.json")}
+              className="text-xs w-48"
+            />
+            <Button onClick={browseCatalogPath} size="sm" variant="outline">
+              <FolderOpen className="h-3.5 w-3.5 mr-1" />
+              {t("Browse", "Durchsuchen")}
+            </Button>
+          </div>
           <Button onClick={loadCatalog} size="sm" variant="outline" disabled={!catalogPath || _loading}>{t("Refresh", "Aktualisieren")}</Button>
           {unknownFaces.length > 0 && (
             <Button size="sm" variant="secondary" onClick={() => setShowFaceSwiper(true)}>
@@ -283,9 +380,42 @@ function friendlyPeopleError(err: unknown): string {
 
 
 
-        <div className="flex items-center gap-2">
-          <Switch checked={enabled} onCheckedChange={handleToggle} />
-          <span className="text-sm text-muted-foreground">{t("Auto-scan", "Auto-Scan")}</span>
+        <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-3">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <ScanFace className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <Input
+                value={sourceDir}
+                onChange={e => setSourceDir(e.target.value)}
+                placeholder={t("Source directory for face scan", "Quellverzeichnis für Gesichtsscan")}
+                className="text-xs"
+              />
+              <Button type="button" variant="outline" size="sm" onClick={browseSourceDir}>
+                {t("Browse", "Durchsuchen")}
+              </Button>
+            </div>
+            <div className="flex items-center gap-2">
+              <Switch checked={enabled} onCheckedChange={handleToggle} disabled={_loading} />
+              <span className="text-sm text-muted-foreground">
+                {_loading ? t("Scanning...", "Scan läuft...") : enabled ? t("Scan enabled", "Scan aktiv") : t("Scan off", "Scan aus")}
+              </span>
+            </div>
+          </div>
+          {(scanResult || scanStatus || lastScanTime) && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              {lastScanTime && <Badge variant="outline">{t("Last scan", "Letzter Scan")}: {lastScanTime}</Badge>}
+              {scanResult?.status && scanResult.status !== "ok" && <Badge variant="destructive">{scanResult.status}</Badge>}
+              {scanResult?.backend && <Badge variant="outline">{scanResult.backend}</Badge>}
+              {scanResult && <Badge variant="secondary">{scanResult.total_faces ?? 0} {t("faces", "Gesichter")}</Badge>}
+              {scanResult && <Badge variant="secondary">{scanResult.scanned_files ?? 0}/{scanResult.total_files ?? 0} {t("files scanned", "Dateien gescannt")}</Badge>}
+              {scanStatus?.has_cache && <Badge variant="outline">{scanStatus.cached_files ?? 0} {t("cached", "gecached")}</Badge>}
+            </div>
+          )}
+          {scanResult?.status === "backend_missing" && (
+            <div role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+              {scanResult.next_action || t("Install a people backend before scanning for faces.", "Installiere ein Personen-Backend, bevor du nach Gesichtern scannst.")}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -295,25 +425,17 @@ function friendlyPeopleError(err: unknown): string {
             placeholder={t("Search people...", "Personen suchen...")}
             className="text-xs max-w-[200px]"
           />
-          <select value={peopleSort} onChange={e => setPeopleSort(e.target.value as any)}
+          <select value={peopleSort} onChange={e => setPeopleSort(e.target.value as "name" | "faces")}
             className="text-xs border rounded px-2 py-1 bg-background"
             aria-label={t("Sort people", "Personen sortieren")}>
             <option value="name">{t("Name", "Name")}</option>
             <option value="faces">{t("Most faces", "Meiste Gesichter")}</option>
-            <option value="recent">{t("Recent", "Kürzlich")}</option>
           </select>
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
             <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} className="w-3.5 h-3.5 rounded" />
             {t("Hide empty", "Leere ausblenden")}
           </label>
-          <select value={qualityFilter} onChange={e => setQualityFilter(e.target.value as any)}
-            className="text-xs border rounded px-2 py-1 bg-background"
-            aria-label={t("Face quality filter", "Gesichtsqualität-Filter")}>
-            <option value="all">{t("All faces", "Alle Gesichter")}</option>
-            <option value="usable">{t("Usable only", "Nur brauchbare")} (&gt;30%)</option>
-            <option value="high">{t("High quality", "Hohe Qualität")} (&gt;60%)</option>
-          </select>
-          {catalog && <Badge variant="secondary" className="ml-auto">{catalog.person_count} {t("people", "Personen")}</Badge>}
+          {catalog && <Badge variant="secondary" className="ml-auto">{displayPeople.length}/{catalog.person_count} {t("people shown", "Personen sichtbar")}</Badge>}
           {trainingStats.total > 0 && (
             <Badge variant="outline" className="text-xs ml-1">
               {trainingStats.confirmations}/{trainingStats.rejections}/{trainingStats.total}
@@ -423,8 +545,11 @@ function friendlyPeopleError(err: unknown): string {
                           to_person_id: p.person_id,
                         })
                         setMergeDialog(null)
-                        loadCatalog()
-                      } catch (e) { console.error(e) }
+                        toast("success", t("People merged", "Personen zusammengeführt"))
+                        void loadCatalog()
+                      } catch (e) {
+                        setError(friendlyPeopleError(e))
+                      }
                     }}>
                     <Users className="h-4 w-4 text-muted-foreground" />
                     <span className="text-sm">{p.name}</span>

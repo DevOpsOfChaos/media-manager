@@ -96,8 +96,11 @@ export interface OrganizeExecutionEntry {
 }
 
 export interface OrganizeExecutionResult {
-  plan: OrganizeDryRun
+  kind?: "apply"
+  dry_run?: false
+  plan?: OrganizeDryRun
   entries: OrganizeExecutionEntry[]
+  planned_count?: number
   processed_count: number
   copied_count: number
   moved_count: number

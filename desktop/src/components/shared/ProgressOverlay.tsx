@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { Loader2 } from "lucide-react"
 import type { ProgressEvent } from "@/types"
+import { isTauriAppAvailable } from "@/lib/tauri-bridge"
 
 interface OperationEvent {
   label: string
@@ -17,6 +18,8 @@ export function ProgressOverlay() {
   const [stageLabel, setStageLabel] = useState("")
 
   useEffect(() => {
+    if (!isTauriAppAvailable()) return
+
     const unlistenStarted = listen<OperationEvent>("operation:started", (event) => {
       setLabel(event.payload.label)
       setDetail(event.payload.detail ?? null)

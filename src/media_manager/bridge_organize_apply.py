@@ -143,7 +143,39 @@ def cmd_apply() -> int:
         return _fail(f"Plan build failed: {exc}\nTraceback:\n{traceback.format_exc()}")
 
     if plan.planned_count == 0:
-        return _emit({"planned_count": 0, "message": "Nothing to execute — plan has no planned entries.", "checkpoint_path": str(checkpoint_path)})
+        outcome = build_execution_outcome_report(
+            command_name="organize",
+            apply_requested=True,
+            processed_count=0,
+            executed_count=0,
+            skipped_count=plan.skipped_count,
+            conflict_count=plan.conflict_count,
+            error_count=plan.error_count,
+            status_summary=plan.status_summary,
+            reason_summary=plan.reason_summary,
+        )
+        return _emit({
+            "kind": "apply",
+            "dry_run": False,
+            "planned_count": 0,
+            "processed_count": 0,
+            "executed_count": 0,
+            "copied_count": 0,
+            "moved_count": 0,
+            "linked_count": 0,
+            "skipped_count": plan.skipped_count,
+            "conflict_count": plan.conflict_count,
+            "error_count": plan.error_count,
+            "outcome_summary": {},
+            "reason_summary": plan.reason_summary,
+            "removed_empty_dirs": [],
+            "removed_empty_dir_count": 0,
+            "entries": [],
+            "journal_entries": [],
+            "outcome_report": outcome,
+            "message": "Nothing to execute - plan has no planned entries.",
+            "checkpoint_path": str(checkpoint_path),
+        })
 
     # Execute
     try:
@@ -189,6 +221,8 @@ def cmd_apply() -> int:
             "operation_mode": options.operation_mode,
             "include_associated_files": options.include_associated_files,
         },
+        "planned_count": plan.planned_count,
+        "processed_count": result.processed_count,
         "executed_count": result.executed_count,
         "copied_count": result.copied_count,
         "moved_count": result.moved_count,

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { useT } from "@/lib/i18n"
 import { trackError } from "@/lib/error-tracker"
 import { toast } from "@/lib/toast"
@@ -14,12 +13,17 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Separator } from "@/components/ui/separator"
 import { useSettingsStore, defaultSettings } from "@/stores/settings-store"
 import {
   runtimeDiagnostics,
   type RuntimeDiagnostics,
+  type DiagnosticCheck,
+  clearCache,
   getAutostartStatus,
+  getHomeDir,
+  pathExists,
   setAutostart,
 } from "@/lib/tauri-bridge"
 import type { Language, Theme, Density } from "@/types"
@@ -75,6 +79,7 @@ export default function SettingsPage() {
   const [autoStart, setAutoStart] = useState(false)
   const [activeCategory, setActiveCategory] = useState<CategoryId>("general")
   const [lastModified, setLastModified] = useState<Date | null>(null)
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
 
   useEffect(() => {
     load()
@@ -119,10 +124,9 @@ export default function SettingsPage() {
   }, [save, t])
 
   const handleReset = useCallback(() => {
-    if (confirm(t("Reset all settings to defaults?", "Alle Einstellungen zurücksetzen?"))) {
-      reset()
-      toast("info", t("Settings reset", "Einstellungen zurückgesetzt"))
-    }
+    reset()
+    setResetDialogOpen(false)
+    toast("info", t("Settings reset", "Einstellungen zurückgesetzt"))
   }, [reset, t])
 
   const runDiag = useCallback(async () => {
@@ -145,10 +149,7 @@ export default function SettingsPage() {
     setScanningFolders(true)
     setDiscoveredFolders([])
     try {
-      const home = await invoke<string>("get_home_dir").catch(() => {
-        const env = typeof process !== "undefined" ? (process.env.HOME || process.env.USERPROFILE || "C:\\Users") : "C:\\Users"
-        return env
-      })
+      const home = await getHomeDir()
       const isWin = home.includes("\\")
       const candidates: string[] = isWin
         ? [home, `${home}\\Pictures`, `${home}\\Desktop`, `${home}\\Downloads`, `${home}\\Documents`, `${home}\\Videos`]
@@ -157,19 +158,19 @@ export default function SettingsPage() {
       const existing: string[] = []
       for (const c of [...new Set(candidates)]) {
         try {
-          const exists = await invoke<boolean>("path_exists", { path: c }).catch(() => false)
+          const exists = await pathExists(c)
           if (exists) existing.push(c)
         } catch {
           // skip
         }
       }
       setDiscoveredFolders(existing)
-    } catch {
-      const home = typeof process !== "undefined" ? (process.env.HOME || process.env.USERPROFILE || "C:\\Users") : "C:\\Users"
-      const isWin = home.includes("\\")
-      setDiscoveredFolders(isWin
-        ? ["C:\\Users\\Public\\Pictures", `${home}\\Pictures`, `${home}\\Desktop`, `${home}\\Downloads`]
-        : [`${home}/Pictures`, `${home}/Desktop`, `${home}/Downloads`])
+      if (existing.length === 0) {
+        toast("info", t("No common media folders found", "Keine üblichen Medienordner gefunden"))
+      }
+    } catch (err) {
+      trackError("settings.scanMediaFolders", err)
+      toast("error", t("Could not scan media folders", "Medienordner konnten nicht gesucht werden"))
     } finally {
       setScanningFolders(false)
     }
@@ -237,7 +238,7 @@ export default function SettingsPage() {
               {justSaved ? <Check className="h-4 w-4 mr-1" /> : null}
               {justSaved ? t("Saved!", "Gespeichert!") : loading ? t("Saving...", "Speichere...") : t("Save Settings", "Einstellungen speichern")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={handleReset} disabled={loading}>
+            <Button variant="ghost" size="sm" onClick={() => setResetDialogOpen(true)} disabled={loading}>
               <RotateCcw className="h-3 w-3 mr-1" /> {t("Reset to defaults", "Auf Standard zurücksetzen")}
             </Button>
             <Button variant="outline" size="sm" onClick={exportSettings}>
@@ -485,9 +486,10 @@ export default function SettingsPage() {
                   </p>
                   <Button variant="outline" size="sm" onClick={async () => {
                     try {
-                      await invoke("clear_cache").catch(() => {})
+                      await clearCache()
                       toast("success", t("Cache cleared", "Cache geleert"))
-                    } catch {
+                    } catch (err) {
+                      trackError("settings.clearCache", err)
                       toast("error", t("Failed to clear cache", "Cache konnte nicht geleert werden"))
                     }
                   }}>
@@ -638,6 +640,31 @@ export default function SettingsPage() {
 
                       <Separator />
 
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {t("Required Dependencies", "Erforderliche Abhängigkeiten")}
+                      </p>
+                      {diag.dependencies?.required.map((item) => (
+                        <DependencyRow key={item.module} item={item} required />
+                      ))}
+                      {!diag.dependencies?.required.length && (
+                        <p className="text-xs text-muted-foreground">{t("No dependency details reported.", "Keine Abhängigkeitsdetails gemeldet.")}</p>
+                      )}
+
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {t("Feature Dependencies", "Feature-Abhängigkeiten")}
+                      </p>
+                      {diag.dependencies?.features.map((item) => (
+                        <DependencyRow key={item.module} item={item} />
+                      ))}
+                      <StatusRow
+                        label={t("ExifTool", "ExifTool")}
+                        ok={diag.exiftool?.ok ?? Boolean(diag.exiftool_version)}
+                        detail={diag.exiftool?.version ?? diag.exiftool?.error ?? undefined}
+                        warning
+                      />
+
+                      <Separator />
+
                       <InfoRow label={t("Python executable", "Python-Programm")} value={diag.python_exe} />
                       <InfoRow
                         label={t("Python version", "Python-Version")}
@@ -686,6 +713,7 @@ export default function SettingsPage() {
                       </p>
                       <InfoRow label={t("Python version", "Python-Version")} value={diag.python_version ?? "\u2014"} />
                       <InfoRow label={t("ExifTool version", "ExifTool-Version")} value={diag.exiftool_version ?? "\u2014"} />
+                      {diag.exiftool?.path && <InfoRow label={t("ExifTool path", "ExifTool-Pfad")} value={diag.exiftool.path} />}
                       <InfoRow label={t("CPU count", "CPU-Anzahl")} value={diag.system?.cpu_count != null ? String(diag.system.cpu_count) : "\u2014"} />
                       {diag.system?.disk_free_gb != null && (
                         <InfoRow
@@ -715,6 +743,28 @@ export default function SettingsPage() {
           )}
         </div>
       </main>
+
+      <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Reset settings?", "Einstellungen zurücksetzen?")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Reset all settings to their default values. This cannot be undone.",
+                "Alle Einstellungen auf die Standardwerte zurücksetzen. Das kann nicht rückgängig gemacht werden.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setResetDialogOpen(false)}>
+              {t("Cancel", "Abbrechen")}
+            </Button>
+            <Button variant="destructive" size="sm" onClick={handleReset}>
+              {t("Reset", "Zurücksetzen")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
@@ -723,17 +773,22 @@ function StatusRow({
   label,
   ok,
   detail,
+  warning = false,
 }: {
   label: string
   ok?: boolean
   detail?: string
+  warning?: boolean
 }) {
+  const dotClass = ok
+    ? "bg-green-500 dark:bg-green-600"
+    : warning
+      ? "bg-amber-500 dark:bg-amber-600"
+      : "bg-destructive"
   return (
     <div className="flex items-center gap-2">
       <span
-        className={`inline-flex size-2 shrink-0 rounded-full ${
-          ok ? "bg-green-500 dark:bg-green-600" : "bg-destructive"
-        }`}
+        className={`inline-flex size-2 shrink-0 rounded-full ${dotClass}`}
       />
       <span className="font-medium">{label}</span>
       {detail && (
@@ -742,6 +797,17 @@ function StatusRow({
         </span>
       )}
     </div>
+  )
+}
+
+function DependencyRow({ item, required = false }: { item: DiagnosticCheck; required?: boolean }) {
+  return (
+    <StatusRow
+      label={`${item.name} (${item.module})`}
+      ok={item.ok}
+      warning={!required}
+      detail={item.ok ? item.version ?? undefined : item.error}
+    />
   )
 }
 

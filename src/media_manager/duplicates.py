@@ -31,6 +31,8 @@ class DuplicateScanConfig:
     hash_chunk_size: int = HASH_CHUNK_SIZE
     include_patterns: tuple[str, ...] = ()
     exclude_patterns: tuple[str, ...] = ()
+    min_size_bytes: int | None = None
+    max_size_bytes: int | None = None
     media_extensions: frozenset[str] | None = None
     use_date_prefilter: bool = True
     date_prefilter_threshold: int = 50
@@ -333,12 +335,31 @@ def _source_root_for_path(path: Path, source_dirs: list[Path]) -> Path | None:
     return None
 
 
+def _size_within_limits(file_size: int | None, config: DuplicateScanConfig) -> bool:
+    if file_size is None:
+        return False
+    if config.min_size_bytes is not None and file_size < config.min_size_bytes:
+        return False
+    if config.max_size_bytes is not None and file_size > config.max_size_bytes:
+        return False
+    return True
+
+
 def _apply_duplicate_path_filters(paths: list[Path], config: DuplicateScanConfig, result: DuplicateScanResult) -> list[Path]:
-    if not config.include_patterns and not config.exclude_patterns:
+    if (
+        not config.include_patterns
+        and not config.exclude_patterns
+        and config.min_size_bytes is None
+        and config.max_size_bytes is None
+    ):
         return paths
     filtered: list[Path] = []
     for path in paths:
         source_root = _source_root_for_path(path, config.source_dirs)
+        file_size = _safe_file_size(path)
+        if not _size_within_limits(file_size, config):
+            result.skipped_filtered_files += 1
+            continue
         if path_is_included_by_patterns(
             path,
             include_patterns=config.include_patterns,

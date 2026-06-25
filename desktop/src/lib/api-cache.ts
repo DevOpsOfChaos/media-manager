@@ -1,3 +1,5 @@
+import { enrichBatch } from "@/lib/tauri-bridge"
+
 const cache = new Map<string, { data: any; timestamp: number }>()
 const TTL = 60_000
 
@@ -40,7 +42,6 @@ export function batchEnrich(path: string): Promise<any> {
       batchTimer = setTimeout(async () => {
         const batch = batchQueue.splice(0)
         const paths = batch.map(b => b.path)
-        const { enrichBatch } = await import("@/lib/tauri-bridge")
         const result = await enrichBatch(paths)
         batch.forEach((b, i) => b.resolve(result.files[i]))
         batchTimer = null
@@ -51,7 +52,6 @@ export function batchEnrich(path: string): Promise<any> {
 
 export function prefetchEnrich(paths: string[]) {
   setTimeout(async () => {
-    const { enrichBatch } = await import("@/lib/tauri-bridge")
     await enrichBatch(paths)
   }, 100)
 }

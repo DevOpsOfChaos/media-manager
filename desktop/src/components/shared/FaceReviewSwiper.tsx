@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { Check, X, SkipForward, User } from "lucide-react"
+import { peopleCatalogList, peoplePersonCreate, peoplePersonReassign } from "@/lib/tauri-bridge"
 
 interface FaceReviewSwiperProps {
   faces: Array<{ imagePath: string; faceBox?: { x: number; y: number; w: number; h: number }; personId?: string }>
@@ -17,16 +18,15 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
   const [personName, setPersonName] = useState("")
   const [people, setPeople] = useState<Array<{ person_id: string; name: string; face_count: number }>>([])
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [stats, setStats] = useState({ reviewed: 0, confirmed: 0, skipped: 0, newPersons: 0 })
   const [exiting, setExiting] = useState(false)
 
   useEffect(() => {
     if (!catalogPath) return
-    import("@/lib/tauri-bridge").then(({ peopleCatalogList }) => {
-      peopleCatalogList({ catalog_path: catalogPath })
-        .then(r => setPeople(r.people))
-        .catch(() => {})
-    })
+    peopleCatalogList({ catalog_path: catalogPath })
+      .then(r => setPeople(r.people))
+      .catch(e => setError(String(e).split("\n")[0].slice(0, 200)))
   }, [catalogPath])
 
   const currentFace = faces[index]
@@ -53,13 +53,15 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
     if (saving) return
     setIndex(i => i + 1)
     setPersonName("")
+    setError(null)
     setSaving(false)
   }
 
   const confirmAsPerson = async (personId: string) => {
+    if (saving || !currentFace || !catalogPath) return
     setSaving(true)
+    setError(null)
     try {
-      const { peoplePersonReassign } = await import("@/lib/tauri-bridge")
       await peoplePersonReassign({
         catalog_path: catalogPath,
         source_path: currentFace.imagePath,
@@ -68,17 +70,21 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
         to_person_id: personId,
       })
       setStats(s => ({ ...s, reviewed: s.reviewed + 1, confirmed: s.confirmed + 1 }))
-    } catch (e) { console.error(e) }
-    next()
+      setIndex(i => i + 1)
+      setPersonName("")
+    } catch (e) {
+      setError(String(e).split("\n")[0].slice(0, 200))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const confirmAsNewPerson = async () => {
-    if (!personName.trim()) return
+    if (saving || !currentFace || !catalogPath || !personName.trim()) return
     setSaving(true)
+    setError(null)
     try {
-      const { peoplePersonCreate } = await import("@/lib/tauri-bridge")
       const result = await peoplePersonCreate({ catalog_path: catalogPath, name: personName.trim() })
-      const { peoplePersonReassign } = await import("@/lib/tauri-bridge")
       await peoplePersonReassign({
         catalog_path: catalogPath,
         source_path: currentFace.imagePath,
@@ -87,11 +93,17 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
         to_person_id: result.person_id,
       })
       setStats(s => ({ ...s, reviewed: s.reviewed + 1, confirmed: s.confirmed + 1, newPersons: s.newPersons + 1 }))
-    } catch (e) { console.error(e) }
-    next()
+      setIndex(i => i + 1)
+      setPersonName("")
+    } catch (e) {
+      setError(String(e).split("\n")[0].slice(0, 200))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const skipFace = () => {
+    if (saving) return
     setStats(s => ({ ...s, reviewed: s.reviewed + 1, skipped: s.skipped + 1 }))
     next()
   }
@@ -104,7 +116,7 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
     }
     window.addEventListener("keydown", handle)
     return () => window.removeEventListener("keydown", handle)
-  }, [index, saving])
+  }, [exiting, index, onClose, saving])
 
   return (
     <div className="fixed inset-0 z-50 bg-black/95 flex flex-col">
@@ -122,12 +134,18 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
       </div>
 
       <div className="p-4 bg-black/60 space-y-3">
+        {error && (
+          <div role="alert" className="rounded border border-red-400/40 bg-red-500/15 px-3 py-2 text-sm text-red-100">
+            {error}
+          </div>
+        )}
+
         <div className="flex gap-2 overflow-x-auto pb-1">
           {people.slice(0, 8).map(p => (
             <Button key={p.person_id} variant="outline" size="sm"
               className="text-xs shrink-0 border-white/20 text-white hover:bg-white/10"
               onClick={() => confirmAsPerson(p.person_id)}
-              disabled={saving}>
+              disabled={saving || !catalogPath}>
               <User className="h-3 w-3 mr-1" /> {p.name}
             </Button>
           ))}
@@ -139,9 +157,9 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
             onChange={e => setPersonName(e.target.value)}
             placeholder={t("New person name...", "Neuer Personenname...")}
             className="text-sm bg-white/10 border-white/20 text-white placeholder:text-white/40"
-            onKeyDown={e => e.key === "Enter" && confirmAsNewPerson()}
+            onKeyDown={e => { if (e.key === "Enter") void confirmAsNewPerson() }}
           />
-          <Button onClick={confirmAsNewPerson} disabled={saving || !personName.trim()}
+          <Button onClick={confirmAsNewPerson} disabled={saving || !catalogPath || !personName.trim()}
             className="bg-green-600 hover:bg-green-700">
             <Check className="h-4 w-4 mr-1" /> {t("Create", "Erstellen")}
           </Button>
@@ -149,6 +167,7 @@ export function FaceReviewSwiper({ faces, catalogPath, onClose }: FaceReviewSwip
 
         <div className="flex items-center justify-center gap-4">
           <Button variant="ghost" size="sm" onClick={skipFace}
+            disabled={saving}
             className="text-white/70 hover:text-white">
             <SkipForward className="h-4 w-4 mr-1" /> {t("Skip", "Überspringen")} (→)
           </Button>

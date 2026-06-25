@@ -44,11 +44,9 @@ export default defineConfig(async () => ({
     target: 'esnext',
     modulePreload: { polyfill: false },
     reportCompressedSize: false,
-    minify: 'terser',
-    terserOptions: {
-      compress: {
-        drop_console: true,
-      },
+    minify: 'esbuild',
+    esbuild: {
+      drop: ['console'],
     },
     rollupOptions: {
       output: {

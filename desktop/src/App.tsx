@@ -16,6 +16,7 @@ const CommandPalette = lazy(() => import("@/components/shared/CommandPalette").t
 import { NotificationSystem } from "@/components/shared/NotificationSystem"
 import { ToastContainer } from "@/components/shared/ToastContainer"
 import { KeyboardShortcuts } from "@/components/shared/KeyboardShortcuts"
+import { isTauriAppAvailable, runtimeDiagnostics } from "@/lib/tauri-bridge"
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -53,7 +54,7 @@ function App() {
   const [dryRun] = useState(() => localStorage.getItem("dry_run") === "true")
   const [isFirstLaunch, setIsFirstLaunch] = useState(false)
   const [isTouchDevice, setIsTouchDevice] = useState(false)
-  const [bridgeStatus, setBridgeStatus] = useState<"ok" | "error" | "checking">("checking")
+  const [bridgeStatus, setBridgeStatus] = useState<"ok" | "warning" | "error" | "checking">("checking")
 
   useEffect(() => {
     loadSettings()
@@ -61,7 +62,8 @@ function App() {
 
   useEffect(() => {
     if (!settingsLoaded) return
-    if (settings.show_onboarding && location.pathname !== "/onboarding") {
+    const completed = localStorage.getItem("onboarding_complete") === "true"
+    if (settings.show_onboarding && !completed && location.pathname === "/") {
       navigate("/onboarding", { replace: true })
     }
   }, [settingsLoaded, settings?.show_onboarding, location.pathname])
@@ -83,9 +85,13 @@ function App() {
   }, [])
 
   useEffect(() => {
-    import("@/lib/tauri-bridge").then(({ runtimeDiagnostics }) => {
-      runtimeDiagnostics().then(() => setBridgeStatus("ok")).catch(() => setBridgeStatus("error"))
-    })
+    if (!isTauriAppAvailable()) {
+      setBridgeStatus("warning")
+      return
+    }
+    runtimeDiagnostics()
+      .then((diagnostics) => setBridgeStatus(diagnostics.python_reachable ? "ok" : "error"))
+      .catch(() => setBridgeStatus("error"))
   }, [])
 
   useEffect(() => { setIsTouchDevice("ontouchstart" in window) }, [])
@@ -142,6 +148,17 @@ function App() {
                      "\u26A0\uFE0F DRY-RUN-MODUS AKTIV \u2014 Keine Dateien werden ver\u00E4ndert. In der Sidebar deaktivieren.")}
                 </div>
               )}
+              {bridgeStatus !== "ok" && bridgeStatus !== "checking" && (
+                <div className={`border-b px-4 py-2 text-sm ${
+                  bridgeStatus === "warning"
+                    ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200"
+                    : "border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950/20 dark:text-red-100"
+                }`}>
+                  {bridgeStatus === "warning"
+                    ? t("Desktop bridge unavailable in browser preview. File operations may be limited.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar. Dateioperationen können eingeschränkt sein.")
+                    : t("Python engine not reachable. Some features unavailable.", "Python-Engine nicht erreichbar. Einige Funktionen sind nicht verfügbar.")}
+                </div>
+              )}
               <div key={location.pathname} className="page-enter" id="main-content">
                 <AppErrorBoundary>
                   <Outlet />
@@ -159,11 +176,6 @@ function App() {
         <KeyboardShortcuts open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </TooltipProvider>
       <MiniProgressOverlay />
-      {bridgeStatus === "error" && (
-        <div className="fixed bottom-4 left-4 bg-red-600 text-white px-4 py-2 rounded-lg shadow-lg z-50 text-sm">
-          Python engine not reachable. Some features unavailable.
-        </div>
-      )}
       {isFirstLaunch && <WelcomeDialog open={isFirstLaunch} onClose={() => setIsFirstLaunch(false)} />}
       {showOnboardingTour && (
         <OnboardingTour onClose={() => setShowOnboardingTour(false)} />

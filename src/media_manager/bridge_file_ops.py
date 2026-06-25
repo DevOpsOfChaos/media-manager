@@ -544,18 +544,37 @@ def cmd_batch_copy() -> int:
     """Copy multiple files to a target directory."""
     payload = read_stdin_json()
     paths = payload.get("paths", [])
-    target_dir = Path(payload["target_dir"])
+    target_dir_raw = payload.get("target_dir", "")
+    if not paths:
+        return _fail("paths list is required")
+    if not target_dir_raw:
+        return _fail("target_dir is required")
 
+    target_dir = Path(target_dir_raw)
     target_dir.mkdir(parents=True, exist_ok=True)
     results = []
-    for path in paths[:100]:
+    for path in paths:
+        source = Path(path)
+        target = target_dir / source.name
         try:
-            shutil.copy2(path, target_dir / Path(path).name)
-            results.append({"path": path, "status": "copied"})
+            if not source.is_file():
+                results.append({"path": str(source), "status": "error", "error": "Source not found"})
+                continue
+            if target.exists():
+                results.append({"path": str(source), "target": str(target), "status": "skipped", "error": "Target already exists"})
+                continue
+            shutil.copy2(source, target)
+            results.append({"path": str(source), "target": str(target), "status": "copied"})
         except Exception as e:
-            results.append({"path": path, "status": "error", "error": str(e)})
+            results.append({"path": str(source), "target": str(target), "status": "error", "error": str(e)})
 
-    _emit({"results": results})
+    _emit({
+        "results": results,
+        "total": len(paths),
+        "copied": sum(1 for r in results if r["status"] == "copied"),
+        "skipped": sum(1 for r in results if r["status"] == "skipped"),
+        "errors": sum(1 for r in results if r["status"] == "error"),
+    })
     return 0
 
 

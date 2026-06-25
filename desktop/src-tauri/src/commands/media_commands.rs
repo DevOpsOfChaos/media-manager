@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tauri::Emitter;
 use tauri::Manager;
 
@@ -43,6 +44,46 @@ fn pick_summary_keys(val: &Value) -> Value {
     if summary.is_empty() { Value::Null } else { Value::Object(summary) }
 }
 
+fn home_dir() -> Result<PathBuf, String> {
+    if let Some(value) = std::env::var_os("USERPROFILE") {
+        let path = PathBuf::from(value);
+        if path.is_dir() {
+            return Ok(path);
+        }
+    }
+    if let Some(value) = std::env::var_os("HOME") {
+        let path = PathBuf::from(value);
+        if path.is_dir() {
+            return Ok(path);
+        }
+    }
+    Err("Could not resolve user home directory.".into())
+}
+
+fn app_cache_dir() -> Result<PathBuf, String> {
+    if let Some(value) = std::env::var_os("MEDIA_MANAGER_HOME") {
+        return Ok(PathBuf::from(value).join("cache"));
+    }
+    Ok(home_dir()?.join(".media-manager").join("cache"))
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let mut total = 0;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let child = entry.path();
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_dir() {
+                    total += dir_size(&child);
+                } else {
+                    total += metadata.len();
+                }
+            }
+        }
+    }
+    total
+}
+
 // ── Settings ──
 
 #[tauri::command]
@@ -60,6 +101,45 @@ pub async fn settings_write(settings: Value) -> Result<Value, String> {
 #[tauri::command]
 pub async fn settings_reset() -> Result<Value, String> {
     bridge()?.run_module("bridge_settings", "reset", &[], None)
+}
+
+#[tauri::command]
+pub async fn get_home_dir() -> Result<String, String> {
+    home_dir().map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn path_exists(path: String) -> Result<bool, String> {
+    Ok(Path::new(&path).exists())
+}
+
+#[tauri::command]
+pub async fn clear_cache() -> Result<Value, String> {
+    let cache_dir = app_cache_dir()?;
+    if !cache_dir.exists() {
+        return Ok(serde_json::json!({
+            "status": "ok",
+            "cleared": false,
+            "path": cache_dir.to_string_lossy(),
+            "bytes_removed": 0,
+        }));
+    }
+    if !cache_dir.is_dir() {
+        return Err(format!("Cache path is not a directory: {}", cache_dir.display()));
+    }
+
+    let bytes_removed = dir_size(&cache_dir);
+    std::fs::remove_dir_all(&cache_dir)
+        .map_err(|e| format!("Failed to clear cache {}: {e}", cache_dir.display()))?;
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Failed to recreate cache directory {}: {e}", cache_dir.display()))?;
+
+    Ok(serde_json::json!({
+        "status": "ok",
+        "cleared": true,
+        "path": cache_dir.to_string_lossy(),
+        "bytes_removed": bytes_removed,
+    }))
 }
 
 // ── Organize ──
@@ -738,4 +818,43 @@ pub async fn magic_scan_media(options: Value) -> Result<Value, String> {
     let json = serde_json::to_string(&options)
         .map_err(|e| format!("Failed to serialize: {e}"))?;
     bridge()?.run_module("bridge_magic", "scan_media", &[], Some(&json))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_app_cache_dir_respects_media_manager_home() {
+        let saved = std::env::var("MEDIA_MANAGER_HOME").ok();
+        let base = std::env::temp_dir().join(format!(
+            "media-manager-cache-dir-test-{}",
+            std::process::id()
+        ));
+        std::env::set_var("MEDIA_MANAGER_HOME", &base);
+
+        let result = app_cache_dir().unwrap();
+        assert_eq!(result, base.join("cache"));
+
+        match saved {
+            Some(value) => std::env::set_var("MEDIA_MANAGER_HOME", value),
+            None => std::env::remove_var("MEDIA_MANAGER_HOME"),
+        }
+    }
+
+    #[test]
+    fn test_dir_size_counts_nested_files() {
+        let base = std::env::temp_dir().join(format!(
+            "media-manager-dir-size-test-{}",
+            std::process::id()
+        ));
+        let nested = base.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(base.join("a.bin"), [1_u8, 2, 3]).unwrap();
+        std::fs::write(nested.join("b.bin"), [4_u8, 5]).unwrap();
+
+        assert_eq!(dir_size(&base), 5);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

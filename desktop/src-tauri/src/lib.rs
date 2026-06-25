@@ -47,6 +47,9 @@ pub fn run() {
             media_commands::settings_read,
             media_commands::settings_write,
             media_commands::settings_reset,
+            media_commands::get_home_dir,
+            media_commands::path_exists,
+            media_commands::clear_cache,
             // Organize
             media_commands::organize_preview,
             media_commands::organize_apply,

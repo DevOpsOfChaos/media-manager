@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from media_manager.core.date_resolver import find_filename_datetime, parse_datetime_value, resolve_capture_datetime
@@ -16,6 +16,18 @@ def test_parse_datetime_value_supports_exif_iso_and_date_only_inputs() -> None:
 
 def test_parse_datetime_value_supports_utc_z_suffix() -> None:
     assert parse_datetime_value("2024-08-10T11:12:13Z") == datetime(2024, 8, 10, 11, 12, 13, tzinfo=timezone.utc)
+
+
+def test_parse_datetime_value_supports_exiftool_offset_with_separator() -> None:
+    assert parse_datetime_value("2024:08:10 11:12:13 -07:00") == datetime(
+        2024,
+        8,
+        10,
+        11,
+        12,
+        13,
+        tzinfo=timezone(timedelta(hours=-7)),
+    )
 
 
 def test_find_filename_datetime_detects_camera_style_names(tmp_path: Path) -> None:
@@ -125,6 +137,40 @@ def test_resolve_capture_datetime_falls_back_to_file_mtime(tmp_path: Path) -> No
     assert resolution.source_kind == "file_system"
     assert resolution.source_label == "mtime"
     assert resolution.confidence == "low"
+    assert resolution.decision_policy == "mtime_fallback"
+    assert "file modification time was used" in resolution.reason
+
+
+def test_resolve_capture_datetime_preserves_metadata_offset(tmp_path: Path) -> None:
+    media_file = tmp_path / "photo.jpg"
+    media_file.write_bytes(b"jpg")
+
+    inspection = FileInspection(
+        path=media_file,
+        selected_value="2024:08:10 11:12:13-07:00",
+        selected_source="EXIF:DateTimeOriginal",
+        date_candidates=[
+            DateCandidate(source_tag="EXIF:DateTimeOriginal", value="2024:08:10 11:12:13-07:00", priority_index=0),
+        ],
+        file_modified_value="2026-01-01 00:00:00",
+        metadata_available=True,
+        exiftool_available=True,
+        error=None,
+    )
+
+    resolution = resolve_capture_datetime(media_file, inspection=inspection)
+
+    assert resolution.source_kind == "metadata"
+    assert resolution.timezone_status == "aware"
+    assert resolution.resolved_datetime == datetime(
+        2024,
+        8,
+        10,
+        11,
+        12,
+        13,
+        tzinfo=timezone(timedelta(hours=-7)),
+    )
 
 
 def test_resolve_capture_datetime_rejects_unrealistic_metadata_year(tmp_path: Path) -> None:

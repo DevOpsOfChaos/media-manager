@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useSettingsStore } from "@/stores/settings-store"
 import { setAutostart } from "@/lib/tauri-bridge"
+import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FolderOpen, Image, ArrowRight, Check, ChevronRight, ChevronLeft, Globe, Heart } from "lucide-react"
 
@@ -39,6 +40,7 @@ export default function OnboardingPage() {
 
   const handleFinish = async () => {
     updateSettings({ show_onboarding: false, language: lang })
+    localStorage.setItem("onboarding_complete", "true")
     await save()
     if (onboardingAutoStart) {
       try { await setAutostart({ enable: true }) } catch {}
@@ -48,6 +50,7 @@ export default function OnboardingPage() {
 
   const handleSkip = async () => {
     updateSettings({ show_onboarding: false, language: lang })
+    localStorage.setItem("onboarding_complete", "true")
     await save()
     navigate("/")
   }
@@ -256,10 +259,12 @@ export default function OnboardingPage() {
                 <p className="text-xs text-muted-foreground mt-1">
                   {t("Media Manager is free and open source. Donations help keep development active.", "Media Manager ist kostenlos und Open Source. Spenden helfen, die Entwicklung aktiv zu halten.", lang)}
                 </p>
-                <Button variant="outline" size="sm" className="mt-3" disabled>
-                  <Heart className="w-4 h-4 mr-1" />
-                  {t("Donate (coming soon)", "Spenden (demnächst)", lang)}
-                </Button>
+                <a href={PAYPAL_DONATE_URL} target="_blank" rel="noopener noreferrer">
+                  <Button variant="outline" size="sm" className="mt-3">
+                    <Heart className="w-4 h-4 mr-1" />
+                    {t("Donate", "Spenden", lang)}
+                  </Button>
+                </a>
               </div>
             </div>
           )}

@@ -139,14 +139,16 @@ def read_exiftool_metadata(
     exiftool_path: Path | None = None,
     *,
     include_time_tags: bool = True,
-    group_names: bool = True,
+    group_names: bool = False,
     timeout_seconds: float = 20.0,
 ) -> tuple[dict[str, object] | None, bool, str | None, str | None]:
     resolved_exiftool = resolve_exiftool_path(exiftool_path)
     if resolved_exiftool is None:
         return None, False, "not_found", None
 
-    command = [str(resolved_exiftool), "-json"]
+    command = [str(resolved_exiftool), "-json", "-s"]
+    if group_names:
+        command.append("-G1")
     if include_time_tags:
         command.append("-time:all")
     command.append("--")
@@ -185,7 +187,7 @@ def read_exiftool_metadata_batch(
     exiftool_path: Path | None = None,
     *,
     include_time_tags: bool = True,
-    group_names: bool = True,
+    group_names: bool = False,
     timeout_seconds: float = 300.0,
 ) -> dict[Path, dict[str, object]]:
     """Read ExifTool metadata for multiple files in a single subprocess call.
@@ -200,7 +202,9 @@ def read_exiftool_metadata_batch(
     if resolved_exiftool is None:
         return {}
 
-    command = [str(resolved_exiftool), "-json"]
+    command = [str(resolved_exiftool), "-json", "-s"]
+    if group_names:
+        command.append("-G1")
     if include_time_tags:
         command.append("-time:all")
     command.append("--")
@@ -232,7 +236,7 @@ def read_exiftool_metadata_batch(
     for item in payload:
         if not isinstance(item, dict):
             continue
-        source_file = item.get("SourceFile", "")
+        source_file = item.get("SourceFile") or item.get("File:SourceFile") or ""
         if source_file:
             metadata_map[Path(source_file)] = item
     return metadata_map

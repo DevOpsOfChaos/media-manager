@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { listen } from "@tauri-apps/api/event"
 import type { ProgressEvent } from "@/types"
+import { isTauriAppAvailable } from "@/lib/tauri-bridge"
 
 export interface RealProgressState {
   current: number
@@ -27,6 +28,8 @@ export function useRealProgress() {
   const activeRef = useRef(false)
 
   useEffect(() => {
+    if (!isTauriAppAvailable()) return
+
     let unlistenProgress: (() => void) | undefined
     let unlistenStarted: (() => void) | undefined
     let unlistenCompleted: (() => void) | undefined

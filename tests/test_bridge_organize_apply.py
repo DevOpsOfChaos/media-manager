@@ -131,6 +131,34 @@ def test_apply_includes_journal_entries(monkeypatch, tmp_path: Path) -> None:
     assert je["undo_action"] in ("delete_target", "move_back")
 
 
+def test_apply_noop_returns_full_zero_count_contract(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+
+    options = _make_options(source, target)
+    fake_stdin = StringIO(json.dumps(options))
+    fake_stdout = StringIO()
+    with mock.patch.object(sys, "stdin", fake_stdin), mock.patch.object(sys, "stdout", fake_stdout):
+        exit_code = cmd_apply()
+
+    assert exit_code == 0
+    output = json.loads(fake_stdout.getvalue())
+    assert output["kind"] == "apply"
+    assert output["dry_run"] is False
+    assert output["planned_count"] == 0
+    assert output["processed_count"] == 0
+    assert output["executed_count"] == 0
+    assert output["copied_count"] == 0
+    assert output["moved_count"] == 0
+    assert output["linked_count"] == 0
+    assert output["entries"] == []
+    assert output["journal_entries"] == []
+    assert "outcome_report" in output
+    assert "checkpoint_path" in output
+
+
 def test_apply_with_associated_files(monkeypatch, tmp_path: Path) -> None:
     source = tmp_path / "source"
     target = tmp_path / "target"

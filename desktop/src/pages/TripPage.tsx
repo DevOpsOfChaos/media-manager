@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react"
+import { useState, useCallback, useEffect, useMemo } from "react"
 import { useT } from "@/lib/i18n"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +16,7 @@ import { userFriendlyError, type FriendlyError } from "@/lib/error-utils"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
 import { loadFavorite, saveFavorite, hasFavorite } from "@/lib/favorites-store"
 import { Plus, FolderOpen, Loader2, ImageOff, ChevronRight, Star, Map as MapIcon, Play, ChevronLeft, Check, X } from "lucide-react"
+import { open } from "@tauri-apps/plugin-dialog"
 
 const STEPS = ["settings", "preview", "execute"] as const
 type WizardStep = typeof STEPS[number]
@@ -25,6 +26,39 @@ interface TripEntry {
   path: string
   fileCount: number
   thumbnail: string | null
+}
+
+function normalizeDirectory(value: string): string {
+  return value.trim().replace(/[\\/]+$/, "")
+}
+
+function buildTripOptions(options: {
+  dateFrom: string
+  dateTo: string
+  label: string
+  mode: "hardlink" | "copy"
+  sourceDirs: string[]
+  targetRoot: string
+}): TripOptions {
+  return {
+    source_dirs: options.sourceDirs.map(normalizeDirectory).filter(Boolean),
+    target_root: normalizeDirectory(options.targetRoot),
+    label: options.label.trim(),
+    start_date: options.dateFrom,
+    end_date: options.dateTo,
+    use_hardlinks: options.mode === "hardlink",
+  }
+}
+
+function buildTripOptionsSignature(options: TripOptions): string {
+  return JSON.stringify({
+    source_dirs: [...options.source_dirs].sort(),
+    target_root: options.target_root,
+    label: options.label,
+    start_date: options.start_date,
+    end_date: options.end_date,
+    use_hardlinks: Boolean(options.use_hardlinks),
+  })
 }
 
 function TripDetailView({ trip, onBack }: { trip: TripEntry; onBack: () => void }) {
@@ -87,6 +121,7 @@ export default function TripPage() {
   const [mode, setMode] = useState<"hardlink" | "copy">("hardlink")
 
   const [preview, setPreview] = useState<TripPreviewResponse | null>(null)
+  const [previewSignature, setPreviewSignature] = useState<string | null>(null)
   const [result, setResult] = useState<TripApplyResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<FriendlyError | null>(null)
@@ -94,6 +129,17 @@ export default function TripPage() {
   const [isFavorite, setIsFavorite] = useState(() => hasFavorite("trip"))
   const [showHint, dismissHint] = useFirstRunHint("trip")
   const [selectedTrip, setSelectedTrip] = useState<TripEntry | null>(null)
+
+  const currentOptions = useMemo(() => buildTripOptions({
+    dateFrom,
+    dateTo,
+    label,
+    mode,
+    sourceDirs,
+    targetRoot,
+  }), [dateFrom, dateTo, label, mode, sourceDirs, targetRoot])
+  const currentOptionsSignature = useMemo(() => buildTripOptionsSignature(currentOptions), [currentOptions])
+  const previewIsCurrent = previewSignature === currentOptionsSignature
 
   useEffect(() => {
     const fav = loadFavorite("trip")
@@ -103,13 +149,18 @@ export default function TripPage() {
   }, [])
 
   const loadTrips = useCallback(async () => {
-    if (!tripsRoot) return
+    const normalizedTripsRoot = normalizeDirectory(tripsRoot)
+    if (!normalizedTripsRoot) {
+      setTrips([])
+      return
+    }
     setLoadingTrips(true)
     try {
-      const result = await libraryBrowse({ root_dir: tripsRoot, max_depth: 1 })
+      const result = await libraryBrowse({ root_dir: normalizedTripsRoot, max_depth: 1 })
       const tripMap = new Map<string, { files: number; thumb: string | null }>()
       for (const f of result.files || []) {
         const parts = f.relative.replace(/\\/g, "/").split("/")
+        if (parts.length < 2) continue
         const tripName = parts[0] || "unknown"
         if (!tripMap.has(tripName)) tripMap.set(tripName, { files: 0, thumb: null })
         const tr = tripMap.get(tripName)!
@@ -118,7 +169,7 @@ export default function TripPage() {
       }
       const entries: TripEntry[] = []
       for (const [name, info] of tripMap) {
-        entries.push({ name, path: `${tripsRoot}/${name}`, fileCount: info.files, thumbnail: info.thumb })
+        entries.push({ name, path: `${normalizedTripsRoot}/${name}`, fileCount: info.files, thumbnail: info.thumb })
       }
       entries.sort((a, b) => b.name.localeCompare(a.name))
       setTrips(entries)
@@ -126,7 +177,13 @@ export default function TripPage() {
     finally { setLoadingTrips(false) }
   }, [tripsRoot])
 
-  useEffect(() => { if (tripsRoot) loadTrips() }, [tripsRoot])
+  useEffect(() => { void loadTrips() }, [loadTrips])
+
+  useEffect(() => {
+    if (!preview) return
+    if (previewIsCurrent) return
+    setResult(null)
+  }, [preview, previewIsCurrent])
 
   const addSourceDir = () => setSourceDirs(prev => [...prev, ""])
   const removeSourceDir = (i: number) => setSourceDirs(prev => prev.filter((_, idx) => idx !== i))
@@ -139,33 +196,29 @@ export default function TripPage() {
   }
 
   const runPreview = async () => {
-    const cleanDirs = sourceDirs.filter(Boolean)
-    if (cleanDirs.length === 0) {
+    if (currentOptions.source_dirs.length === 0) {
       setError({ message: t("At least one source directory required", "Mindestens ein Quellverzeichnis erforderlich"), suggestion: null })
       return
     }
-    if (!targetRoot) {
+    if (!currentOptions.target_root) {
       setError({ message: t("Target root required", "Zielverzeichnis erforderlich"), suggestion: null })
       return
     }
-    if (!label) {
+    if (!currentOptions.label) {
       setError({ message: t("Trip label required", "Reisebezeichnung erforderlich"), suggestion: null })
+      return
+    }
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError({ message: t("Start date must be before end date", "Das Startdatum muss vor dem Enddatum liegen"), suggestion: null })
       return
     }
     setLoading(true); setError(null); setPreview(null)
     startProgress(t("Building trip preview...", "Erstelle Reise-Vorschau..."), 100)
     try {
-      const options: TripOptions = {
-        source_dirs: cleanDirs,
-        target_root: targetRoot,
-        label,
-        start_date: dateFrom,
-        end_date: dateTo,
-        use_hardlinks: mode === "hardlink",
-      }
-      const r = await tripPreview(options)
+      const r = await tripPreview(currentOptions)
       updateProgress(100)
       setPreview(r)
+      setPreviewSignature(currentOptionsSignature)
       setWizardStep("preview")
     } catch (e) {
       setError(userFriendlyError(e))
@@ -176,25 +229,16 @@ export default function TripPage() {
   }
 
   const runApply = async () => {
-    if (!preview || preview.planned_count === 0) return
-    const cleanDirs = sourceDirs.filter(Boolean)
+    if (!preview || preview.planned_count === 0 || !previewIsCurrent) return
     setLoading(true); setError(null)
     startProgress(t("Creating trip...", "Reise wird erstellt..."), preview.planned_count)
     try {
-      const options: TripOptions = {
-        source_dirs: cleanDirs,
-        target_root: targetRoot,
-        label,
-        start_date: dateFrom,
-        end_date: dateTo,
-        use_hardlinks: mode === "hardlink",
-      }
-      const r = await tripApply(options)
+      const r = await tripApply(currentOptions)
       updateProgress(preview.planned_count)
       setResult(r)
       setWizardStep("execute")
-      loadTrips()
-      localStorage.setItem("trips_root", targetRoot)
+      setTripsRoot(currentOptions.target_root)
+      localStorage.setItem("trips_root", currentOptions.target_root)
     } catch (e) {
       setError(userFriendlyError(e))
     } finally {
@@ -206,6 +250,7 @@ export default function TripPage() {
   const startOver = () => {
     setWizardStep("settings")
     setPreview(null)
+    setPreviewSignature(null)
     setResult(null)
     setError(null)
   }
@@ -213,6 +258,7 @@ export default function TripPage() {
   const exitWizard = () => {
     setWizardStep(null)
     setPreview(null)
+    setPreviewSignature(null)
     setResult(null)
     setError(null)
     setSourceDirs([""])
@@ -228,6 +274,15 @@ export default function TripPage() {
 
   if (wizardStep) {
     const dateRangeStr = dateFrom && dateTo ? `${dateFrom} — ${dateTo}` : "—"
+
+    const browseDirectory = async (setter: (value: string) => void) => {
+      try {
+        const selected = await open({ directory: true, multiple: false, title: t("Select directory", "Verzeichnis auswählen") })
+        if (selected && typeof selected === "string") setter(selected)
+      } catch {
+        // Dialog may be unavailable in non-Tauri development mode.
+      }
+    }
 
     if (wizardStep === "settings") {
       return (
@@ -245,6 +300,9 @@ export default function TripPage() {
                 <div key={i} className="flex gap-2">
                   <Input value={dir} onChange={e => setSourceDir(i, e.target.value)}
                     placeholder={t("G:\\Photos", "G:\\Fotos")} className="text-sm" />
+                  <Button variant="outline" size="sm" onClick={() => void browseDirectory((value) => setSourceDir(i, value))}>
+                    {t("Browse", "Durchsuchen")}
+                  </Button>
                   {sourceDirs.length > 1 && (
                     <Button variant="ghost" size="icon" onClick={() => removeSourceDir(i)} aria-label={t("Remove", "Entfernen")}>
                       <X className="h-4 w-4" />
@@ -261,8 +319,13 @@ export default function TripPage() {
           <Card>
             <CardHeader><CardTitle>{t("2. Target & Label", "2. Ziel & Bezeichnung")}</CardTitle></CardHeader>
             <CardContent className="space-y-2">
-              <Input value={targetRoot} onChange={e => setTargetRoot(e.target.value)}
-                placeholder="G:\\Trips" className="text-sm" />
+              <div className="flex gap-2">
+                <Input value={targetRoot} onChange={e => setTargetRoot(e.target.value)}
+                  placeholder="G:\\Trips" className="text-sm" />
+                <Button variant="outline" size="sm" onClick={() => void browseDirectory(setTargetRoot)}>
+                  {t("Browse", "Durchsuchen")}
+                </Button>
+              </div>
               <Input value={label} onChange={e => setLabel(e.target.value)}
                 placeholder="Italy 2024" className="text-sm" />
             </CardContent>
@@ -333,7 +396,13 @@ export default function TripPage() {
 
           {error && <ErrorBanner message={error.message} suggestion={error.suggestion} />}
 
-          <Button onClick={runApply} disabled={loading || preview.planned_count === 0} className="w-full" size="lg">
+          {preview && !previewIsCurrent && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/20 dark:text-amber-200">
+              {t("Options changed after the last preview. Run preview again before creating the trip.", "Die Optionen wurden nach der letzten Vorschau geändert. Führe die Vorschau erneut aus, bevor du die Reise erstellst.")}
+            </div>
+          )}
+
+          <Button onClick={runApply} disabled={loading || preview.planned_count === 0 || !previewIsCurrent} className="w-full" size="lg">
             {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
             {t("Create Trip", "Reise erstellen")}
           </Button>
@@ -385,6 +454,7 @@ export default function TripPage() {
         <Button onClick={() => {
           setWizardStep("settings")
           setPreview(null)
+          setPreviewSignature(null)
           setResult(null)
           setError(null)
           setSourceDirs([""])
@@ -407,6 +477,14 @@ export default function TripPage() {
 
       <div className="flex items-center gap-2">
         <Input value={tripsRoot} onChange={e => { setTripsRoot(e.target.value); localStorage.setItem("trips_root", e.target.value) }} placeholder={t("Trips root directory (e.g. C:\\Trips)", "Reise-Stammverzeichnis (z.B. C:\\Reisen)")} className="text-xs w-64" />
+        <Button onClick={() => void open({ directory: true, multiple: false, title: t("Select directory", "Verzeichnis auswählen") }).then((selected) => {
+          if (selected && typeof selected === "string") {
+            setTripsRoot(selected)
+            localStorage.setItem("trips_root", selected)
+          }
+        }).catch(() => undefined)} variant="outline" size="sm">
+          {t("Browse", "Durchsuchen")}
+        </Button>
         <Button onClick={loadTrips} variant="outline" size="sm" disabled={!tripsRoot || loadingTrips}>
           {loadingTrips ? <Loader2 className="w-4 h-4 animate-spin" /> : t("Refresh", "Aktualisieren")}
         </Button>

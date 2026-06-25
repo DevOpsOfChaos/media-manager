@@ -44,6 +44,8 @@ class SimilarImageScanConfig:
     max_distance: int = 6
     include_patterns: tuple[str, ...] = ()
     exclude_patterns: tuple[str, ...] = ()
+    min_size_bytes: int | None = None
+    max_size_bytes: int | None = None
     media_extensions: frozenset[str] | None = None
 
 
@@ -93,6 +95,18 @@ def _source_root_for_path(path: Path, source_dirs: list[Path]) -> Path | None:
             continue
         return source_dir
     return None
+
+
+def _size_within_limits(path: Path, config: SimilarImageScanConfig) -> bool:
+    try:
+        file_size = path.stat().st_size
+    except OSError:
+        return False
+    if config.min_size_bytes is not None and file_size < config.min_size_bytes:
+        return False
+    if config.max_size_bytes is not None and file_size > config.max_size_bytes:
+        return False
+    return True
 
 
 def _ensure_pillow() -> None:
@@ -187,6 +201,9 @@ def scan_similar_images(
     image_files: list[Path] = []
     for path in media_files:
         if path.suffix.lower() not in similar_extensions:
+            continue
+        if not _size_within_limits(path, config):
+            result.skipped_filtered_files += 1
             continue
         if path_is_included_by_patterns(
             path,

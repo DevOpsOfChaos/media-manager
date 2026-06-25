@@ -56,3 +56,6 @@ target/
 .claude/
 .mcp.json
 /test_media/
+
+# Local browser automation artifacts
+.playwright-mcp/

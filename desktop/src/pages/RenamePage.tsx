@@ -1,9 +1,9 @@
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
 import { useProgress } from "@/lib/progress-context"
 import { useSimulatedProgress } from "@/lib/use-simulated-progress"
-import { renamePreview, renameApply } from "@/lib/tauri-bridge"
+import { isTauriAppAvailable, renamePreview, renameApply } from "@/lib/tauri-bridge"
 import { userFriendlyError } from "@/lib/error-utils"
 import { WizardContainer } from "@/components/shared/WizardContainer"
 import { SourceDetector } from "@/components/shared/SourceDetector"
@@ -13,6 +13,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Check, RotateCcw, Pencil, Heart, Coffee, ChevronRight, Zap } from "lucide-react"
+import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 
 const TEMPLATES = [
   { id: "date-name", label: "Date + Original name", labelDe: "Datum + Originalname", pattern: "{date:%Y-%m-%d}_{stem}",
@@ -41,6 +42,24 @@ const RENAME_PHASES = [
   { nameEn: "Building plan...", nameDe: "Plan wird erstellt...", endAt: 98, increment: 0.2 },
 ]
 
+function buildRenameOptions(options: {
+  sourceDir: string
+  pattern: string
+  recursive: boolean
+  includeHidden: boolean
+}) {
+  return {
+    source_dir: options.sourceDir,
+    pattern: options.pattern,
+    recursive: options.recursive,
+    include_hidden: options.includeHidden,
+  }
+}
+
+function buildRenameOptionsSignature(options: ReturnType<typeof buildRenameOptions>): string {
+  return JSON.stringify(options)
+}
+
 export default function RenamePage() {
   const t = useT()
   const navigate = useNavigate()
@@ -48,6 +67,7 @@ export default function RenamePage() {
   const { phase, progress, log, start: startSim, complete: completeSim } = useSimulatedProgress(RENAME_PHASES)
 
   const [preview, setPreview] = useState<any>(null)
+  const [previewSignature, setPreviewSignature] = useState<string | null>(null)
   const [result, setResult] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -59,13 +79,35 @@ export default function RenamePage() {
   const [recursive, setRecursive] = useState(true)
   const [includeHidden, setIncludeHidden] = useState(false)
 
+  const currentOptions = useMemo(
+    () => buildRenameOptions({ sourceDir, pattern, recursive, includeHidden }),
+    [includeHidden, pattern, recursive, sourceDir],
+  )
+  const currentOptionsSignature = useMemo(
+    () => buildRenameOptionsSignature(currentOptions),
+    [currentOptions],
+  )
+  const previewIsCurrent = previewSignature === currentOptionsSignature
+
+  useEffect(() => {
+    setPreview(null)
+    setPreviewSignature(null)
+    setResult(null)
+    setShowSuccess(false)
+  }, [currentOptionsSignature])
+
   const runPreview = async () => {
+    if (!isTauriAppAvailable()) {
+      setError(t("Desktop bridge unavailable in browser preview. Preview requires the Tauri desktop runtime.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar. Die Vorschau benötigt die Tauri-Desktop-Laufzeit."))
+      return false
+    }
     setLoading(true); setError(null)
     startSim()
     try {
-      const r = await renamePreview({ source_dir: sourceDir, pattern, recursive, include_hidden: includeHidden })
+      const r = await renamePreview(currentOptions)
       completeSim()
       setPreview(r)
+      setPreviewSignature(currentOptionsSignature)
       return true
     } catch (e) {
       setError(userFriendlyError(e).message || String(e))
@@ -74,10 +116,22 @@ export default function RenamePage() {
   }
 
   const runApply = async () => {
+    if (!isTauriAppAvailable()) {
+      setError(t("Desktop bridge unavailable in browser preview. File operations require the Tauri desktop runtime.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar. Dateioperationen benötigen die Tauri-Desktop-Laufzeit."))
+      return
+    }
+    if (!preview || !previewIsCurrent) {
+      setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus."))
+      return
+    }
+    if (preview.planned_count === 0) {
+      setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien."))
+      return
+    }
     setExecuting(true); setError(null)
     startGlobal(t("Renaming...", "Benenne um..."), preview?.planned_count || 100)
     try {
-      const r = await renameApply({ source_dir: sourceDir, pattern, recursive })
+      const r = await renameApply(currentOptions)
       updateGlobal(100)
       setResult(r)
       setShowSuccess(true)
@@ -85,7 +139,7 @@ export default function RenamePage() {
     finally { setTimeout(() => finishGlobal(), 500); setExecuting(false) }
   }
 
-  const startOver = () => { setShowSuccess(false); setPreview(null); setResult(null); setError(null) }
+  const startOver = () => { setShowSuccess(false); setPreview(null); setPreviewSignature(null); setResult(null); setError(null) }
 
   if (showSuccess && result) {
     return (
@@ -97,7 +151,7 @@ export default function RenamePage() {
           <Heart className="h-6 w-6 text-red-500 mx-auto" fill="currentColor" />
           <p className="text-sm">{t("Enjoying Media Manager?", "Gefällt dir Media Manager?")}</p>
           <div className="flex gap-2 justify-center">
-            <a href="https://www.paypal.com/" target="_blank"><Button size="sm"><Coffee className="h-3 w-3 mr-1" />{t("Donate", "Spenden")}</Button></a>
+            <a href={PAYPAL_DONATE_URL} target="_blank" rel="noopener noreferrer"><Button size="sm"><Coffee className="h-3 w-3 mr-1" />{t("Donate", "Spenden")}</Button></a>
             <a href="https://github.com/mries/media-manager" target="_blank"><Button variant="outline" size="sm">Star</Button></a>
           </div>
         </CardContent></Card>
@@ -179,7 +233,7 @@ export default function RenamePage() {
           {step === 2 && (
             <>
               <h2 className="text-lg font-semibold mb-4">{t("Options", "Optionen")}</h2>
-              <PreCheckPanel sourceDirs={[sourceDir]} targetRoot="" />
+              <PreCheckPanel sourceDirs={[sourceDir]} targetRoot="" command="rename" />
               <div className="mt-4 space-y-3">
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <input type="checkbox" checked={recursive} onChange={e => setRecursive(e.target.checked)} />
@@ -195,13 +249,30 @@ export default function RenamePage() {
                 <Button className="flex-1" onClick={async () => { const ok = await runPreview(); if (ok) goNext() }} disabled={loading}>
                   {loading ? t("Scanning...", "Scanne...") : t("Preview", "Vorschau")}
                 </Button>
-                <Button variant="secondary" className="flex-1" onClick={runApply} disabled={!preview}>
+                <Button variant="secondary" className="flex-1" onClick={runApply} disabled={!preview || !previewIsCurrent || preview.planned_count === 0}>
                   <Zap className="h-4 w-4 mr-1" /> {t("Direct execute", "Direkt ausführen")}
                 </Button>
               </div>
+              {preview && !previewIsCurrent && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
+                  {t("Options changed after the last preview. Run preview again before executing.", "Die Optionen wurden nach der letzten Vorschau geändert. Führe die Vorschau vor der Ausführung erneut aus.")}
+                </p>
+              )}
               {error && (
                 <p className="text-sm text-red-600 dark:text-red-400 mt-2">{error}</p>
               )}
+              {footer}
+            </>
+          )}
+
+          {step === 3 && !preview && (
+            <>
+              <h2 className="text-lg font-semibold mb-4">{t("Preview required", "Vorschau erforderlich")}</h2>
+              <Card className="p-4 border-amber-300/50 bg-amber-50/60 dark:bg-amber-950/20">
+                <p className="text-sm text-amber-900 dark:text-amber-200">
+                  {t("The previous preview is no longer available. Go back and generate a new preview before executing.", "Die vorherige Vorschau ist nicht mehr verfügbar. Gehe zurück und erstelle vor der Ausführung eine neue Vorschau.")}
+                </p>
+              </Card>
               {footer}
             </>
           )}
@@ -217,10 +288,15 @@ export default function RenamePage() {
               </div>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={goBack}>{t("Back", "Zurück")}</Button>
-                <Button className="flex-1" onClick={runApply} size="lg">
+                <Button className="flex-1" onClick={runApply} size="lg" disabled={!previewIsCurrent || preview.planned_count === 0}>
                   <Check className="h-4 w-4 mr-2" /> {t(`Apply — ${preview.planned_count} files`, `Ausführen — ${preview.planned_count} Dateien`)}
                 </Button>
               </div>
+              {!previewIsCurrent && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
+                  {t("Options changed after the preview. Go back and run preview again.", "Optionen wurden nach der Vorschau geändert. Gehe zurück und erstelle die Vorschau neu.")}
+                </p>
+              )}
               {error && (
                 <p className="text-sm text-red-600 dark:text-red-400 mt-2">{error}</p>
               )}

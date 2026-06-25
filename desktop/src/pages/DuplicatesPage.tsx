@@ -2,7 +2,7 @@ import { useState, useEffect } from "react"
 import { useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
 import { useSimulatedProgress } from "@/lib/use-simulated-progress"
-import { duplicateScan, similarImagesScan, duplicatesApply } from "@/lib/tauri-bridge"
+import { duplicateScan, similarImagesScan, duplicatesApply, isTauriAppAvailable } from "@/lib/tauri-bridge"
 import { userFriendlyError } from "@/lib/error-utils"
 import { toast } from "@/lib/toast"
 import { WizardContainer } from "@/components/shared/WizardContainer"
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Check, RotateCcw, Scan, Trash2, ChevronRight, Zap } from "lucide-react"
 import { ErrorBanner } from "@/components/shared/ErrorBanner"
-import type { ExactDuplicateGroup } from "@/types"
+import type { ExactDuplicateGroup, SimilarImagesPreviewResponse } from "@/types"
 
 const DUP_PHASES = [
   { nameEn: "Scanning files...", nameDe: "Dateien werden gescannt...", endAt: 15, increment: 1.5 },
@@ -31,6 +31,14 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
+function toSizeBytes(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  const numeric = Number(trimmed)
+  if (!Number.isFinite(numeric) || numeric < 0) return undefined
+  return Math.floor(numeric * 1024)
+}
+
 export default function DuplicatesPage() {
   const t = useT()
   const navigate = useNavigate()
@@ -43,6 +51,7 @@ export default function DuplicatesPage() {
   const [useFastMode, setUseFastMode] = useState(true)
 
   const [groups, setGroups] = useState<ExactDuplicateGroup[]>([])
+  const [similarSummary, setSimilarSummary] = useState<SimilarImagesPreviewResponse | null>(null)
   const [liveGroups, setLiveGroups] = useState<any[]>([])
   const [scanning, setScanning] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -50,30 +59,71 @@ export default function DuplicatesPage() {
   const [decisions, setDecisions] = useState<Record<string, "keep" | "remove">>({})
   const [showSuccess, setShowSuccess] = useState(false)
   const [deletedCount, setDeletedCount] = useState(0)
+  const minSizeBytes = toSizeBytes(minSize)
+  const maxSizeBytes = toSizeBytes(maxSize)
+
+  const resetScanState = () => {
+    setGroups([])
+    setSimilarSummary(null)
+    setLiveGroups([])
+    setDecisions({})
+    setDeletedCount(0)
+    setShowSuccess(false)
+  }
 
   useEffect(() => {
+    resetScanState()
+    setError(null)
+  }, [scanType, minSize, maxSize, useFastMode])
+
+  useEffect(() => {
+    if (!isTauriAppAvailable()) return
     let unlisten: (() => void) | undefined
     const setup = async () => {
-      const { listen } = await import("@tauri-apps/api/event")
-      unlisten = await listen<any>("early-duplicate", (e) => {
-        setLiveGroups((prev) => [...prev, e.payload])
-      })
+      try {
+        const { listen } = await import("@tauri-apps/api/event")
+        unlisten = await listen<any>("early-duplicate", (e) => {
+          setLiveGroups((prev) => [...prev, e.payload])
+        })
+      } catch {
+        unlisten = undefined
+      }
     }
-    setup()
+    void setup()
     return () => { unlisten?.() }
   }, [])
 
+  const updateSourceDir = (path: string) => {
+    setSourceDir(path)
+    resetScanState()
+    setError(null)
+  }
+
+  const validateScanConfig = (): boolean => {
+    if (!sourceDir.trim()) {
+      setError(t("Select a source directory before scanning.", "Wähle vor dem Scan ein Quellverzeichnis."))
+      return false
+    }
+    if (minSizeBytes !== undefined && maxSizeBytes !== undefined && minSizeBytes > maxSizeBytes) {
+      setError(t("Minimum size cannot be larger than maximum size.", "Minimale Größe darf nicht größer als maximale Größe sein."))
+      return false
+    }
+    return true
+  }
+
   const runScan = async () => {
+    if (!validateScanConfig()) return
     setScanning(true)
     setError(null)
-    setGroups([])
-    setLiveGroups([])
+    resetScanState()
     startSim()
     try {
       const config = {
         source_dirs: [sourceDir],
         include_patterns: [] as string[],
         exclude_patterns: [] as string[],
+        min_size_bytes: minSizeBytes,
+        max_size_bytes: maxSizeBytes,
         use_date_prefilter: useFastMode,
         fast: useFastMode,
       }
@@ -95,12 +145,18 @@ export default function DuplicatesPage() {
           max_pairs: 150_000,
         })
         completeSim()
-        toast("info", t(
-          `Found ${r.similar_groups?.length || 0} similar groups — review in Workbench`,
-          `${r.similar_groups?.length || 0} ähnliche Gruppen — in der Workbench prüfen`
-        ))
+        setSimilarSummary(r)
+        toast(
+          r.guardrail?.blocked ? "info" : "success",
+          r.guardrail?.blocked
+            ? t("Similar scan was limited by a safety guardrail. Review the details below.", "Der Similar-Scan wurde durch eine Sicherheitsgrenze begrenzt. Prüfe die Details unten.")
+            : t(
+                `Found ${r.similar_groups?.length || 0} similar groups — review in Workbench`,
+                `${r.similar_groups?.length || 0} ähnliche Gruppen — in der Workbench prüfen`
+              ),
+        )
       } else {
-        const [exact] = await Promise.all([
+        const [exact, similar] = await Promise.all([
           duplicateScan(config),
           similarImagesScan({
             ...config,
@@ -112,9 +168,10 @@ export default function DuplicatesPage() {
         ])
         completeSim()
         setGroups(exact.exact_groups || [])
+        setSimilarSummary(similar)
         toast("success", t(
-          `Found ${exact.exact_groups?.length || 0} duplicate groups`,
-          `${exact.exact_groups?.length || 0} Duplikatgruppen gefunden`
+          `Found ${exact.exact_groups?.length || 0} exact groups and ${similar.similar_groups?.length || 0} similar groups`,
+          `${exact.exact_groups?.length || 0} exakte Gruppen und ${similar.similar_groups?.length || 0} ähnliche Gruppen gefunden`
         ))
       }
     } catch (e: unknown) {
@@ -160,6 +217,7 @@ export default function DuplicatesPage() {
   const startOver = () => {
     setShowSuccess(false)
     setGroups([])
+    setSimilarSummary(null)
     setLiveGroups([])
     setDecisions({})
     setDeletedCount(0)
@@ -220,7 +278,7 @@ export default function DuplicatesPage() {
                   )}
                 </p>
               </div>
-              <SourceDetector value={sourceDir} onChange={setSourceDir} showTarget={false} />
+              <SourceDetector value={sourceDir} onChange={updateSourceDir} showTarget={false} />
               <div className="mt-6">
                 <Button className="w-full" size="lg" onClick={goNext} disabled={!sourceDir}>
                   {t("Next: Settings", "Weiter: Einstellungen")}{" "}
@@ -236,7 +294,7 @@ export default function DuplicatesPage() {
               <h2 className="text-lg font-semibold mb-4">
                 {t("Scan settings", "Scan-Einstellungen")}
               </h2>
-              <PreCheckPanel sourceDirs={[sourceDir]} targetRoot="" />
+              <PreCheckPanel sourceDirs={[sourceDir]} targetRoot="" command="duplicates" />
               <div className="mt-4 space-y-4">
                 <div>
                   <label className="text-sm font-medium">
@@ -297,6 +355,11 @@ export default function DuplicatesPage() {
                   />
                   {t("Fast mode (date pre-filter)", "Schnellmodus (Datums-Vorfilter)")}
                 </label>
+                {(minSizeBytes !== undefined || maxSizeBytes !== undefined) && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("Size filters are applied during scanning, not just after results load.", "Größenfilter werden bereits beim Scannen angewendet, nicht erst nach dem Laden der Ergebnisse.")}
+                  </p>
+                )}
               </div>
               <div className="flex gap-2 mt-6">
                 <Button variant="outline" onClick={goBack}>
@@ -305,7 +368,8 @@ export default function DuplicatesPage() {
                 <Button
                   className="flex-1"
                   onClick={() => {
-                    runScan()
+                    if (!validateScanConfig()) return
+                    void runScan()
                     goNext()
                   }}
                   disabled={scanning}
@@ -380,6 +444,47 @@ export default function DuplicatesPage() {
               )}
 
               <div className="space-y-2 max-h-96 overflow-y-auto">
+                {similarSummary && (
+                  <Card className="p-3 border-blue-200 bg-blue-50/30 dark:bg-blue-950/10">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium">
+                          {t("Similar image scan", "Ähnliche-Bilder-Scan")}
+                        </p>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <Badge variant="secondary">
+                            {similarSummary.similar_groups?.length || 0} {t("groups", "Gruppen")}
+                          </Badge>
+                          <Badge variant="outline">
+                            {similarSummary.image_files || 0} {t("images", "Bilder")}
+                          </Badge>
+                          {similarSummary.guardrail?.blocked && (
+                            <Badge variant="destructive">{t("Guardrail", "Schutzgrenze")}</Badge>
+                          )}
+                        </div>
+                        {similarSummary.guardrail?.blocked ? (
+                          <p className="text-xs text-amber-700 dark:text-amber-300">
+                            {similarSummary.guardrail.reason}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            {similarSummary.similar_groups?.length
+                              ? t("Similar groups are reviewed in the Review Workbench, not deleted from this page.", "Ähnliche Gruppen werden in der Review-Workbench geprüft, nicht auf dieser Seite gelöscht.")
+                              : t("No similar groups found for the current filters.", "Keine ähnlichen Gruppen für die aktuellen Filter gefunden.")}
+                          </p>
+                        )}
+                        {similarSummary.errors > 0 && (
+                          <p className="text-xs text-red-600 dark:text-red-400">
+                            {t(`${similarSummary.errors} image(s) could not be processed during similarity scan.`, `${similarSummary.errors} Bild(er) konnten im Similarity-Scan nicht verarbeitet werden.`)}
+                          </p>
+                        )}
+                      </div>
+                      <Button variant="outline" size="sm" onClick={() => navigate("/review")}>
+                        {t("Open Workbench", "Workbench öffnen")}
+                      </Button>
+                    </div>
+                  </Card>
+                )}
                 {groups.map((g, i) => {
                   const wasted = g.file_size * ((g.files?.length || 1) - 1)
                   return (
@@ -420,10 +525,10 @@ export default function DuplicatesPage() {
                 })}
                 {groups.length === 0 && !scanning && (
                   <p className="text-center text-muted-foreground py-8">
-                    {scanType === "similar"
+                    {scanType === "similar" || (scanType === "all" && similarSummary && (similarSummary.similar_groups?.length || 0) > 0)
                       ? t(
-                          "Similar scan results are available in the Review Workbench.",
-                          "Ähnlichkeits-Ergebnisse sind in der Prüf-Workbench verfügbar."
+                          "No exact duplicate groups to review here. Similarity results are available in the Review Workbench.",
+                          "Hier gibt es keine exakten Duplikatgruppen zu prüfen. Ähnlichkeits-Ergebnisse sind in der Prüf-Workbench verfügbar."
                         )
                       : t(
                           "No duplicates found — your library is clean!",

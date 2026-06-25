@@ -65,7 +65,7 @@ class PersistentExifTool:
                     tmp.write(b"\xff\xd8\xff\xe0")
                     tmp_path = tmp.name
                 try:
-                    cmd = f"-json\n-s\n--\n{tmp_path}\n-execute\n"
+                    cmd = f"-json\n-s\n-G1\n--\n{tmp_path}\n-execute\n"
                     self._proc.stdin.write(cmd)
                     self._proc.stdin.flush()
                     output_lines: list[str] = []
@@ -161,7 +161,7 @@ class PersistentExifTool:
         if not self.start():
             return None
         raw = self._send_and_read(
-            f"-json\n-time:all\n--\n{file_path}\n-execute\n"
+            f"-json\n-s\n-G1\n-time:all\n--\n{file_path}\n-execute\n"
         )
         if raw is None:
             return None
@@ -174,7 +174,7 @@ class PersistentExifTool:
     def read_metadata_batch(self, file_paths: list[Path]) -> dict[Path, dict[str, object]]:
         if not self.start():
             return {}
-        cmd_parts = ["-json", "-time:all", "--"]
+        cmd_parts = ["-json", "-s", "-G1", "-time:all", "--"]
         cmd_parts.extend(str(p) for p in file_paths)
         cmd_parts.append("-execute\n")
         raw = self._send_and_read("\n".join(cmd_parts))
@@ -187,7 +187,7 @@ class PersistentExifTool:
         result: dict[Path, dict[str, object]] = {}
         if isinstance(data, list):
             for item in data:
-                src = item.get("SourceFile", "")
+                src = item.get("SourceFile") or item.get("File:SourceFile") or ""
                 if src:
                     result[Path(src)] = item
         return result

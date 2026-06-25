@@ -9,6 +9,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
@@ -159,6 +160,21 @@ export function AppSidebar() {
 
   const [isFullscreen, setIsFullscreen] = useState(false)
 
+  const toggleFavorite = (path: string) => {
+    const next = favorites.includes(path)
+      ? favorites.filter((p) => p !== path)
+      : [...favorites, path]
+    setFavorites(next)
+    localStorage.setItem("sidebar_favorites", JSON.stringify(next))
+  }
+
+  const menuButtonKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, path: string) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault()
+      navigate(path)
+    }
+  }
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen()
@@ -238,57 +254,63 @@ export function AppSidebar() {
                   <SidebarMenuItem key={item.label}>
                     {isObvious ? (
                       <SidebarMenuButton
+                        asChild
                         isActive={isActive}
-                        onClick={() => navigate(item.path)}
                         className={isActive ? "border-l-2 border-primary bg-primary/5 text-primary hover:bg-primary/10" : ""}
                       >
-                        <item.icon />
-                        <span>{sidebarLabel(item.label)}</span>
-                        <button
-                          className="ml-auto h-5 w-5 flex items-center justify-center rounded hover:bg-muted/50 flex-shrink-0"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            const next = favorites.includes(item.path)
-                              ? favorites.filter(p => p !== item.path)
-                              : [...favorites, item.path]
-                            setFavorites(next)
-                            localStorage.setItem("sidebar_favorites", JSON.stringify(next))
-                          }}
-                          title={favorites.includes(item.path) ? t("Remove from favorites", "Von Favoriten entfernen") : t("Add to favorites", "Zu Favoriten hinzufügen")}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => navigate(item.path)}
+                          onKeyDown={(event) => menuButtonKeyDown(event, item.path)}
                         >
-                          <Star className={`h-3 w-3 ${favorites.includes(item.path) ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground"}`} />
-                        </button>
-                        {badgeCount != null && (
-                          <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0 h-4">{badgeCount}</Badge>
-                        )}
+                          <item.icon />
+                          <span>{sidebarLabel(item.label)}</span>
+                          <SidebarMenuAction
+                            showOnHover
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              toggleFavorite(item.path)
+                            }}
+                            title={favorites.includes(item.path) ? t("Remove from favorites", "Von Favoriten entfernen") : t("Add to favorites", "Zu Favoriten hinzufügen")}
+                          >
+                            <Star className={`h-3 w-3 ${favorites.includes(item.path) ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground"}`} />
+                          </SidebarMenuAction>
+                          {badgeCount != null && (
+                            <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0 h-4">{badgeCount}</Badge>
+                          )}
+                        </div>
                       </SidebarMenuButton>
                     ) : (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <SidebarMenuButton
+                          asChild
                           isActive={isActive}
-                          onClick={() => navigate(item.path)}
                           className={isActive ? "border-l-2 border-primary bg-primary/5 text-primary hover:bg-primary/10" : ""}
                         >
-                          <item.icon />
-                          <span>{sidebarLabel(item.label)}</span>
-                          <button
-                            className="ml-auto h-5 w-5 flex items-center justify-center rounded hover:bg-muted/50 flex-shrink-0"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              const next = favorites.includes(item.path)
-                                ? favorites.filter(p => p !== item.path)
-                                : [...favorites, item.path]
-                              setFavorites(next)
-                              localStorage.setItem("sidebar_favorites", JSON.stringify(next))
-                            }}
-                            title={favorites.includes(item.path) ? t("Remove from favorites", "Von Favoriten entfernen") : t("Add to favorites", "Zu Favoriten hinzufügen")}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => navigate(item.path)}
+                            onKeyDown={(event) => menuButtonKeyDown(event, item.path)}
                           >
-                            <Star className={`h-3 w-3 ${favorites.includes(item.path) ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground"}`} />
-                          </button>
-                          {badgeCount != null && (
-                            <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0 h-4">{badgeCount}</Badge>
-                          )}
+                            <item.icon />
+                            <span>{sidebarLabel(item.label)}</span>
+                            <SidebarMenuAction
+                              showOnHover
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                toggleFavorite(item.path)
+                              }}
+                              title={favorites.includes(item.path) ? t("Remove from favorites", "Von Favoriten entfernen") : t("Add to favorites", "Zu Favoriten hinzufügen")}
+                            >
+                              <Star className={`h-3 w-3 ${favorites.includes(item.path) ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground"}`} />
+                            </SidebarMenuAction>
+                            {badgeCount != null && (
+                              <Badge variant="secondary" className="ml-auto text-[10px] px-1.5 py-0 h-4">{badgeCount}</Badge>
+                            )}
+                          </div>
                         </SidebarMenuButton>
                       </TooltipTrigger>
                       <TooltipContent side="right" align="start" className="max-w-[220px]">

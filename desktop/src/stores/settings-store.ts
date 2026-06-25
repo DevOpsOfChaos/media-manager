@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import type { GuiSettings } from "@/types"
-import { settingsRead, settingsWrite, settingsReset } from "@/lib/tauri-bridge"
+import { isTauriAppAvailable, settingsRead, settingsWrite, settingsReset } from "@/lib/tauri-bridge"
 import { trackError } from "@/lib/error-tracker"
 
 export const STORAGE_KEYS = {
@@ -94,6 +94,10 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
 
     load: async () => {
       set({ loading: true, error: null })
+      if (!isTauriAppAvailable()) {
+        set({ settings: { ...defaultSettings }, loaded: true, loading: false, dirty: false, saved: false })
+        return
+      }
       try {
         const settings = await settingsRead()
         set({ settings, loaded: true, loading: false, dirty: false, saved: false })
@@ -106,6 +110,10 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
     save: async () => {
       const { settings } = get()
       set({ loading: true, error: null })
+      if (!isTauriAppAvailable()) {
+        set({ settings, loading: false, dirty: false, saved: true })
+        return
+      }
       try {
         const saved = await settingsWrite(settings)
         set({ settings: saved, loading: false, dirty: false, saved: true })
@@ -117,6 +125,10 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
 
     reset: async () => {
       set({ loading: true, error: null })
+      if (!isTauriAppAvailable()) {
+        set({ settings: { ...defaultSettings }, loading: false, dirty: false, saved: true })
+        return
+      }
       try {
         const settings = await settingsReset()
         set({ settings, loading: false, dirty: false, saved: true })
