@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { useT } from "@/lib/i18n"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
+import { userFriendlyError } from "@/lib/error-utils"
+import { trackError } from "@/lib/error-tracker"
 import { toast } from "@/lib/toast"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
@@ -386,13 +388,22 @@ export default function LibraryPage() {
 
   const scrollRef = useRef(0)
 
+  const setFriendlyError = useCallback((err: unknown) => {
+    const friendly = userFriendlyError(err)
+    setError(friendly.suggestion ? `${friendly.message} ${friendly.suggestion}` : friendly.message)
+  }, [])
+
   const runCompare = async () => {
     if (!compareDir) return
     setComparing(true)
+    setError(null)
     try {
       const result = await libraryBrowsePaginated({ root_dir: compareDir, page: 0, page_size: 0 })
       setCompareData(result)
-    } catch (e) { console.error(e) }
+    } catch (e) {
+      trackError("library.compare", e)
+      setFriendlyError(e)
+    }
     finally { setComparing(false) }
   }
 
@@ -444,14 +455,15 @@ export default function LibraryPage() {
     })
   }, [])
 
-  const loadPageData = useCallback(async (pageNum: number) => {
-    if (!rootDir) return
+  const loadPageData = useCallback(async (pageNum: number, rootOverride?: string) => {
+    const rootForLoad = (rootOverride ?? rootDir).trim()
+    if (!rootForLoad) return
     if (loadedPagesRef.current.has(pageNum)) return
 
     setLoadingPages(prev => new Set(prev).add(pageNum))
     try {
       const r = await libraryBrowsePaginated({
-        root_dir: rootDir,
+        root_dir: rootForLoad,
         page: pageNum,
         page_size: pageSize,
       })
@@ -469,12 +481,11 @@ export default function LibraryPage() {
         setData(r)
       }
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
-      console.error(`Failed to load page ${pageNum}:`, e)
+      trackError(`library.loadPage.${pageNum}`, e)
       if (pageNum === 0) {
         setData(null)
       }
-      setError(message)
+      setFriendlyError(e)
     } finally {
       setLoadingPages(prev => {
         const next = new Set(prev)
@@ -482,7 +493,7 @@ export default function LibraryPage() {
         return next
       })
     }
-  }, [rootDir, pageSize])
+  }, [pageSize, rootDir, setFriendlyError])
 
   const browseRoot = useCallback(async (nextRootDir: string) => {
     const trimmedRootDir = nextRootDir.trim()
@@ -503,15 +514,15 @@ export default function LibraryPage() {
     setElapsed(0)
     elapsedRef.current = setInterval(() => setElapsed(e => e + 1), 1000)
     try {
-      await loadPageData(0)
+      await loadPageData(0, trimmedRootDir)
     } catch (e) {
-      setError(String(e))
+      setFriendlyError(e)
     }
     finally {
       setLoading(false)
       if (elapsedRef.current) { clearInterval(elapsedRef.current); elapsedRef.current = null }
     }
-  }, [loadPageData])
+  }, [loadPageData, setFriendlyError])
 
   const browse = useCallback(async () => {
     await browseRoot(rootDir)
@@ -581,14 +592,14 @@ export default function LibraryPage() {
       await fileOpen(path)
       trackRecentlyViewed(path, name)
     }
-    catch (e) { setError(String(e)) }
+    catch (e) { setFriendlyError(e) }
     finally { setActionLoading(null) }
-  }, [])
+  }, [setFriendlyError])
 
   const handleReveal = useCallback(async (path: string) => {
     try { await fileReveal(path) }
-    catch (e) { setError(String(e)) }
-  }, [])
+    catch (e) { setFriendlyError(e) }
+  }, [setFriendlyError])
 
   const reloadCurrentPage = useCallback(() => {
     const next = new Map(loadedPages)
@@ -614,7 +625,7 @@ export default function LibraryPage() {
       setDeleteDialog(null)
       setSelectedPaths(new Set())
       reloadCurrentPage()
-    } catch (e) { setError(String(e)) }
+    } catch (e) { setFriendlyError(e) }
     finally { setBatchActionLoading(null) }
   }
 
@@ -658,18 +669,18 @@ export default function LibraryPage() {
         setSelectedFile(prev => prev ? { ...prev, name: trimmedName } : prev)
       }
     } catch (e) {
-      setError(String(e))
+      setFriendlyError(e)
     } finally {
       setActionLoading(null)
     }
-  }, [reloadCurrentPage, selectedFile?.path, t])
+  }, [reloadCurrentPage, selectedFile?.path, setFriendlyError, t])
 
   const handleRenameConfirm = async () => {
     if (!renameDialog || !renameValue.trim()) return
     try {
       await submitRename(renameDialog.path, renameValue, renameDialog.name)
       setRenameDialog(null)
-    } catch (e) { setError(String(e)) }
+    } catch (e) { setFriendlyError(e) }
   }
 
   const toggleSelect = useCallback((path: string) => {
@@ -865,7 +876,8 @@ export default function LibraryPage() {
       try {
         await fileExport(path, outPath, 2048, 85)
         successCount += 1
-      } catch {
+      } catch (err) {
+        trackError("library.exportSelected", err)
         failureCount += 1
       }
     }

@@ -12,9 +12,34 @@ const PATTERNS: Array<{ match: RegExp; message: string; suggestion: string }> = 
   { match: /too many|limit/i, message: "Too many files selected", suggestion: "Try with a smaller folder or fewer files." },
 ]
 
+export function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message
+  if (typeof err === "string") {
+    const trimmed = err.trim()
+    if (!trimmed) return "An unexpected error occurred"
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (parsed && typeof parsed === "object") {
+        const payload = parsed as { error?: unknown; message?: unknown }
+        if (typeof payload.error === "string") return payload.error
+        if (typeof payload.message === "string") return payload.message
+      }
+    } catch {
+      // Not JSON, keep the original bridge message.
+    }
+    return trimmed
+  }
+  if (err && typeof err === "object") {
+    const payload = err as { error?: unknown; message?: unknown }
+    if (typeof payload.error === "string") return payload.error
+    if (typeof payload.message === "string") return payload.message
+  }
+  return "An unexpected error occurred"
+}
+
 export function userFriendlyError(err: unknown): FriendlyError {
   if (!err) return { message: "An unexpected error occurred", suggestion: null }
-  const msg = String(err)
+  const msg = errorMessage(err)
 
   const pattern = PATTERNS.find(p => p.match.test(msg))
   if (pattern) return { message: pattern.message, suggestion: pattern.suggestion }

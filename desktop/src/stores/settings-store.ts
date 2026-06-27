@@ -2,6 +2,7 @@ import { create } from "zustand"
 import type { GuiSettings } from "@/types"
 import { isTauriAppAvailable, settingsRead, settingsWrite, settingsReset } from "@/lib/tauri-bridge"
 import { trackError } from "@/lib/error-tracker"
+import { userFriendlyError } from "@/lib/error-utils"
 
 export const STORAGE_KEYS = {
   libraryRoot: "library_root",
@@ -103,7 +104,7 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
         set({ settings, loaded: true, loading: false, dirty: false, saved: false })
       } catch (err) {
         trackError("settings.load", err)
-        set({ error: String(err), loaded: true, loading: false })
+        set({ error: userFriendlyError(err).message, loaded: true, loading: false })
       }
     },
 
@@ -119,7 +120,8 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
         set({ settings: saved, loading: false, dirty: false, saved: true })
       } catch (err) {
         trackError("settings.save", err)
-        set({ error: String(err), loading: false })
+        set({ error: userFriendlyError(err).message, loading: false, saved: false })
+        throw err
       }
     },
 
@@ -134,7 +136,8 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
         set({ settings, loading: false, dirty: false, saved: true })
       } catch (err) {
         trackError("settings.reset", err)
-        set({ error: String(err), loading: false })
+        set({ error: userFriendlyError(err).message, loading: false, saved: false })
+        throw err
       }
     },
   }),

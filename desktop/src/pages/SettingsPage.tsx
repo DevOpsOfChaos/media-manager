@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { useT } from "@/lib/i18n"
+import { userFriendlyError } from "@/lib/error-utils"
 import { trackError } from "@/lib/error-tracker"
 import { toast } from "@/lib/toast"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -116,17 +117,25 @@ export default function SettingsPage() {
   }
 
   const handleSave = useCallback(async () => {
-    await save()
-    setLastModified(new Date())
-    setJustSaved(true)
-    toast("success", t("Settings saved", "Einstellungen gespeichert"))
-    setTimeout(() => setJustSaved(false), 2000)
+    try {
+      await save()
+      setLastModified(new Date())
+      setJustSaved(true)
+      toast("success", t("Settings saved", "Einstellungen gespeichert"))
+      setTimeout(() => setJustSaved(false), 2000)
+    } catch (err) {
+      toast("error", userFriendlyError(err).message)
+    }
   }, [save, t])
 
-  const handleReset = useCallback(() => {
-    reset()
-    setResetDialogOpen(false)
-    toast("info", t("Settings reset", "Einstellungen zurückgesetzt"))
+  const handleReset = useCallback(async () => {
+    try {
+      await reset()
+      setResetDialogOpen(false)
+      toast("info", t("Settings reset", "Einstellungen zurückgesetzt"))
+    } catch (err) {
+      toast("error", userFriendlyError(err).message)
+    }
   }, [reset, t])
 
   const runDiag = useCallback(async () => {
@@ -137,7 +146,7 @@ export default function SettingsPage() {
       setDiag(result)
     } catch (err) {
       trackError("settings.diagnostics", err)
-      setDiagError(String(err))
+      setDiagError(userFriendlyError(err).message)
     } finally {
       setDiagLoading(false)
     }
@@ -170,11 +179,11 @@ export default function SettingsPage() {
       }
     } catch (err) {
       trackError("settings.scanMediaFolders", err)
-      toast("error", t("Could not scan media folders", "Medienordner konnten nicht gesucht werden"))
+      toast("error", userFriendlyError(err).message)
     } finally {
       setScanningFolders(false)
     }
-  }, [])
+  }, [t])
 
   const handleSetDefaultSource = (folder: string) => {
     setDefaultSourceDir(folder)
@@ -202,12 +211,18 @@ export default function SettingsPage() {
       reader.onload = () => {
         try {
           const imported = JSON.parse(reader.result as string)
+          if (!imported || typeof imported !== "object" || Array.isArray(imported)) {
+            throw new Error(t("Settings file must contain a JSON object.", "Die Einstellungsdatei muss ein JSON-Objekt enthalten."))
+          }
           setSettings({ ...defaultSettings, ...settings, ...imported })
           setLastModified(new Date())
           toast("success", t("Settings imported", "Einstellungen importiert"))
-        } catch {
-          toast("error", t("Invalid settings file", "Ungültige Einstellungsdatei"))
+        } catch (err) {
+          toast("error", userFriendlyError(err).message || t("Invalid settings file", "Ungültige Einstellungsdatei"))
         }
+      }
+      reader.onerror = () => {
+        toast("error", t("Could not read settings file", "Einstellungsdatei konnte nicht gelesen werden"))
       }
       reader.readAsText(file)
     }
@@ -403,9 +418,16 @@ export default function SettingsPage() {
                     <span className="text-sm font-medium">{t("Start with Windows", "Mit Windows starten")}</span>
                     <p className="text-xs text-muted-foreground">{t("Automatically scan for new images on startup", "Beim Start automatisch nach neuen Bildern scannen")}</p>
                   </div>
-                  <Switch checked={autoStart} onCheckedChange={async (v) => {
+                <Switch checked={autoStart} onCheckedChange={async (v) => {
+                    const previous = autoStart
                     setAutoStart(v)
-                    await setAutostart({ enable: v })
+                    try {
+                      await setAutostart({ enable: v })
+                    } catch (err) {
+                      setAutoStart(previous)
+                      trackError("settings.autostart", err)
+                      toast("error", userFriendlyError(err).message)
+                    }
                   }} />
                 </label>
               </CardContent>
@@ -490,7 +512,7 @@ export default function SettingsPage() {
                       toast("success", t("Cache cleared", "Cache geleert"))
                     } catch (err) {
                       trackError("settings.clearCache", err)
-                      toast("error", t("Failed to clear cache", "Cache konnte nicht geleert werden"))
+                      toast("error", userFriendlyError(err).message)
                     }
                   }}>
                     {t("Clear cache", "Cache leeren")}

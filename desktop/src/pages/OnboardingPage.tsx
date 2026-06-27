@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useSettingsStore } from "@/stores/settings-store"
 import { setAutostart } from "@/lib/tauri-bridge"
+import { userFriendlyError } from "@/lib/error-utils"
 import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FolderOpen, Image, ArrowRight, Check, ChevronRight, ChevronLeft, Globe, Heart } from "lucide-react"
@@ -21,6 +22,8 @@ export default function OnboardingPage() {
   const [lang, setLang] = useState<Lang>(() => (useSettingsStore.getState().settings.language as Lang) || "en")
   const [selectedFolder, setSelectedFolder] = useState("")
   const [folderError, setFolderError] = useState("")
+  const [setupError, setSetupError] = useState("")
+  const [finishing, setFinishing] = useState(false)
   const [onboardingAutoStart, setOnboardingAutoStart] = useState(false)
   const navigate = useNavigate()
   const { updateSettings, save } = useSettingsStore()
@@ -39,20 +42,38 @@ export default function OnboardingPage() {
   }
 
   const handleFinish = async () => {
-    updateSettings({ show_onboarding: false, language: lang })
-    localStorage.setItem("onboarding_complete", "true")
-    await save()
-    if (onboardingAutoStart) {
-      try { await setAutostart({ enable: true }) } catch {}
+    setSetupError("")
+    setFinishing(true)
+    try {
+      updateSettings({ show_onboarding: false, language: lang })
+      localStorage.setItem("onboarding_complete", "true")
+      await save()
+      if (onboardingAutoStart) {
+        await setAutostart({ enable: true })
+      }
+      navigate("/")
+    } catch (err) {
+      localStorage.removeItem("onboarding_complete")
+      setSetupError(userFriendlyError(err).message)
+    } finally {
+      setFinishing(false)
     }
-    navigate("/")
   }
 
   const handleSkip = async () => {
-    updateSettings({ show_onboarding: false, language: lang })
-    localStorage.setItem("onboarding_complete", "true")
-    await save()
-    navigate("/")
+    setSetupError("")
+    setFinishing(true)
+    try {
+      updateSettings({ show_onboarding: false, language: lang })
+      localStorage.setItem("onboarding_complete", "true")
+      await save()
+      navigate("/")
+    } catch (err) {
+      localStorage.removeItem("onboarding_complete")
+      setSetupError(userFriendlyError(err).message)
+    } finally {
+      setFinishing(false)
+    }
   }
 
   const STEPS = [
@@ -270,8 +291,9 @@ export default function OnboardingPage() {
           )}
 
           {/* Navigation */}
+          {setupError && <p role="alert" className="text-xs text-red-400">{setupError}</p>}
           <div className="flex items-center justify-between pt-2">
-            <Button variant="ghost" size="sm" onClick={handleSkip}>
+            <Button variant="ghost" size="sm" onClick={handleSkip} disabled={finishing}>
               {t("Skip", "Überspringen", lang)}
             </Button>
             <div className="flex gap-2">
@@ -285,8 +307,8 @@ export default function OnboardingPage() {
                   {t("Next", "Weiter", lang)} <ChevronRight className="w-4 h-4 ml-1" />
                 </Button>
               ) : (
-                <Button size="sm" onClick={handleFinish}>
-                  {t("Start Exploring", "Los geht's", lang)} <ArrowRight className="w-4 h-4 ml-1" />
+                <Button size="sm" onClick={handleFinish} disabled={finishing}>
+                  {finishing ? t("Saving...", "Speichere...", lang) : t("Start Exploring", "Los geht's", lang)} <ArrowRight className="w-4 h-4 ml-1" />
                 </Button>
               )}
             </div>
