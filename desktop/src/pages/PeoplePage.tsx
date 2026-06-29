@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, lazy, Suspense } from "react"
+import { useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,20 @@ import { useFirstRunHint } from "@/lib/use-first-run-hint"
 
 const FaceReviewSwiper = lazy(() => import("@/components/shared/FaceReviewSwiper").then(m => ({ default: m.FaceReviewSwiper })))
 
+interface ScanResult {
+  status?: string
+  backend?: string | null
+  total_faces?: number | null
+  scanned_files?: number | null
+  total_files?: number | null
+  next_action?: string | null
+}
+
+interface ScanStatus {
+  has_cache?: boolean
+  cached_files?: number
+}
+
 
 
 // ── Thumbnail component ──
@@ -38,6 +53,7 @@ function FaceThumb({ path, size = 96, alt }: { path: string; size?: number; alt?
 // ── Main component ──
 export default function PeoplePage() {
   const t = useT()
+  const navigate = useNavigate()
   const { startProgress, updateProgress, finishProgress } = useProgress()
 
 function friendlyPeopleError(err: unknown): string {
@@ -56,9 +72,9 @@ function friendlyPeopleError(err: unknown): string {
   const [_loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sourceDir, setSourceDirState] = useState(() => localStorage.getItem("people_scan_source") || "")
-  const [scanResult, setScanResult] = useState<any>(null)
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null)
   const [lastScanTime, setLastScanTime] = useState<string | null>(null)
-  const [scanStatus, setScanStatus] = useState<any>(null)
+  const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null)
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const [showHint, dismissHint] = useFirstRunHint("people")
 
@@ -341,6 +357,58 @@ function friendlyPeopleError(err: unknown): string {
   })
   const displayPeople = hideEmpty ? sortedPeople.filter(p => p.face_count > 0) : sortedPeople
 
+  const handlePersonClick = (person: PersonEntry) => {
+    navigate(`/library?person_id=${encodeURIComponent(person.person_id)}`)
+  }
+
+  // ── PersonCard component ──
+  const PersonCard = ({ person }: { person: PersonEntry }) => (
+    <div
+      className="flex flex-col items-center gap-2 cursor-pointer group"
+      role="button"
+      tabIndex={0}
+      aria-label={person.name}
+      onClick={() => handlePersonClick(person)}
+      onKeyDown={(e) => e.key === "Enter" && handlePersonClick(person)}
+    >
+      <div className="relative">
+        <div className="w-24 h-24 rounded-full overflow-hidden bg-zinc-200 dark:bg-zinc-700 ring-2 ring-transparent group-hover:ring-primary transition-all">
+          {person.source_paths?.[0] ? (
+            <img src={convertFileSrc(person.source_paths[0])} alt={person.name} className="w-full h-full object-cover" loading="lazy" />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center">
+              <User className="w-8 h-8 text-muted-foreground/40" />
+            </div>
+          )}
+        </div>
+        <div className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-6 w-6 rounded-full bg-background border shadow-sm"><MoreHorizontal className="h-3 w-3" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem onClick={() => setMergeDialog({ from: person })}>
+                <GitMerge className="h-3.5 w-3.5 mr-2" />
+                {t("Merge into...", "Zusammenführen mit...")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setSelectedPerson(person)}>
+                <User className="h-3.5 w-3.5 mr-2" />
+                {t("View details", "Details anzeigen")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      <div className="text-center">
+        <p className="text-sm font-medium truncate max-w-[96px]">{person.name}</p>
+        <p className="text-xs text-muted-foreground">{person.face_count} {t("photos", "Fotos")}</p>
+      </div>
+    </div>
+  )
+
+  const namedPeople = displayPeople.filter(p => p.person_id !== "unknown" && !p.person_id.startsWith("unknown_"))
+  const unnamedPeople = displayPeople.filter(p => p.person_id === "unknown" || p.person_id.startsWith("unknown_"))
+
   // ── Person Grid View ──
   if (!selectedPerson) {
     return (
@@ -447,57 +515,37 @@ function friendlyPeopleError(err: unknown): string {
 
         {cacheInfo && <p className="text-sm text-green-400">{cacheInfo}</p>}
 
-        {catalog && displayPeople.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-            {displayPeople.map(person => (
-              <Card
-                key={person.person_id}
-                className="overflow-hidden hover:border-primary/30 cursor-pointer transition-all hover:shadow-sm relative group"
-                role="button"
-                tabIndex={0}
-                aria-label={person.name}
-                onClick={() => setSelectedPerson(person)}
-                onKeyDown={(e) => e.key === 'Enter' && setSelectedPerson(person)}
-              >
-                <div className="aspect-square bg-muted relative">
-                  {person.source_paths?.[0] ? (
-                    <img src={convertFileSrc(person.source_paths[0])} className="w-full h-full object-cover" loading="lazy" alt={person.name} />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <User className="w-12 h-12 text-muted-foreground/30" />
-                    </div>
-                  )}
-                  <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-2">
-                    <p className="text-white text-xs font-medium truncate">{person.name}</p>
-                    <p className="text-white/70 text-[10px]">{person.face_count} {t("faces", "Gesichter")}</p>
-                  </div>
+        {catalog ? (
+          <div className="space-y-6">
+            {namedPeople.length > 0 && (
+              <section>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-6">
+                  {namedPeople.map(p => <PersonCard key={p.person_id} person={p} />)}
                 </div>
-                <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full"><MoreHorizontal className="h-3.5 w-3.5" /></Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
-                      <DropdownMenuItem onClick={() => setMergeDialog({ from: person })}>
-                        <GitMerge className="h-3.5 w-3.5 mr-2" />
-                        {t("Merge into...", "Zusammenführen mit...")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+              </section>
+            )}
+            {unnamedPeople.length > 0 && (
+              <section>
+                <h2 className="text-sm font-semibold text-muted-foreground mb-4">
+                  {t(`Unnamed (${unnamedPeople.length})`, `Unbekannt (${unnamedPeople.length})`)}
+                </h2>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-6">
+                  {unnamedPeople.map(p => <PersonCard key={p.person_id} person={p} />)}
                 </div>
-              </Card>
-            ))}
-            <Card className="cursor-pointer hover:border-primary/50 border-dashed flex items-center justify-center min-h-[200px]" role="button" tabIndex={0} onClick={() => setShowCreatePerson(true)} onKeyDown={(e) => e.key === 'Enter' && setShowCreatePerson(true)}>
+              </section>
+            )}
+            {namedPeople.length === 0 && unnamedPeople.length === 0 && (
+              <EmptyState icon={Users} title={t("No people yet", "Noch keine Personen")} description={t("Scan photos with a catalog to recognize people, or add them manually.", "Scannen Sie Fotos mit einem Katalog, um Personen zu erkennen, oder fügen Sie sie manuell hinzu.")} action={<Button variant="outline" size="sm" onClick={() => handleToggle(true)}><UserPlus className="h-3.5 w-3.5 mr-1" />{t("Scan now", "Jetzt scannen")}</Button>} />
+            )}
+            <Card className="cursor-pointer hover:border-primary/50 border-dashed flex items-center justify-center min-h-[80px]" role="button" tabIndex={0} onClick={() => setShowCreatePerson(true)} onKeyDown={(e) => e.key === 'Enter' && setShowCreatePerson(true)}>
               <div className="text-center text-muted-foreground">
-                <UserPlus className="w-8 h-8 mx-auto mb-2" />
+                <UserPlus className="w-6 h-6 mx-auto mb-1" />
                 <p className="text-sm">{t("Add Person", "Person hinzufügen")}</p>
               </div>
             </Card>
           </div>
-        ) : catalog ? (
-          <EmptyState icon={Users} title={t("No people yet", "Noch keine Personen")} description={t("Scan photos with a catalog to recognize people, or add them manually.", "Scannen Sie Fotos mit einem Katalog, um Personen zu erkennen, oder fügen Sie sie manuell hinzu.")} action={<Button variant="outline" size="sm" onClick={() => handleToggle(true)}><UserPlus className="h-3.5 w-3.5 mr-1" />{t("Scan now", "Jetzt scannen")}</Button>} />
         ) : (
-          <EmptyState icon={FolderOpen} title={t("No catalog loaded", "Kein Katalog geladen")} description={t("Lege Katalog-Pfad fest und starte Scan", "Set catalog path and start a scan")} action={<Button variant="outline" size="sm" onClick={() => document.querySelector<HTMLInputElement>("input[placeholder*='catalog']")?.focus()}><FolderOpen className="h-3.5 w-3.5 mr-1" />{t("Set catalog path", "Katalog-Pfad festlegen")}</Button>} />
+          <EmptyState icon={FolderOpen} title={t("No catalog loaded", "Kein Katalog geladen")} description={t("Set catalog path and start a scan", "Katalog-Pfad festlegen und Scan starten")} action={<Button variant="outline" size="sm" onClick={() => document.querySelector<HTMLInputElement>("input[placeholder*='catalog']")?.focus()}><FolderOpen className="h-3.5 w-3.5 mr-1" />{t("Set catalog path", "Katalog-Pfad festlegen")}</Button>} />
         )}
 
         <Dialog open={showCreatePerson} onOpenChange={setShowCreatePerson}>
