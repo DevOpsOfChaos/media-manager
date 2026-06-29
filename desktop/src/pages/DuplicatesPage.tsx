@@ -205,6 +205,7 @@ export default function DuplicatesPage() {
   const [exactGroups, setExactGroups] = useState<ExactDuplicateGroup[]>([])
   const [liveGroups, setLiveGroups] = useState<unknown[]>([])
   const [scanning, setScanning] = useState(false)
+  const [hasScan, setHasScan] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showSuccess, setShowSuccess] = useState(false)
@@ -221,6 +222,7 @@ export default function DuplicatesPage() {
     setLiveGroups([])
     setDeletedCount(0)
     setShowSuccess(false)
+    setHasScan(false)
   }
 
   useEffect(() => {
@@ -296,6 +298,7 @@ export default function DuplicatesPage() {
           k[dg.id] = bestFile(dg.files)
         }
         setKeepers(k)
+        setHasScan(true)
         completeSim()
         toast("success", t(
           `Found ${groups.length} duplicate groups`,
@@ -328,9 +331,11 @@ export default function DuplicatesPage() {
         setDisplayGroups(disp)
         const k: Record<string, string> = {}
         for (const dg of disp) {
-          k[dg.id] = bestFile(dg.files)
+          // ponytail: anchor IS the keeper for phash/cnn — bestFile() sorts on size*resolution=0 for anchor, giving wrong results
+          k[dg.id] = dg.files[0].path  // files[0] is always the anchor (added first above)
         }
         setKeepers(k)
+        setHasScan(true)
         completeSim()
         toast(
           r.guardrail?.blocked ? "info" : "success",
@@ -358,7 +363,15 @@ export default function DuplicatesPage() {
   }
 
   const handleApply = async () => {
-    // For exact mode we use the existing duplicatesApply; for phash/cnn we do best-effort delete via the same path
+    // Fix: phash/cnn apply silently no-ops in the bridge (synthetic group IDs never match scanned groups)
+    if (mode !== "exact") {
+      setError(t(
+        "Apply is not yet supported for Near-duplicate / Scene-similar mode. Please use Exact mode to delete duplicates, or manually delete files.",
+        "Anwenden wird für Ähnlichkeitsmodus noch nicht unterstützt. Bitte verwende den Exakt-Modus oder lösche Dateien manuell.",
+      ))
+      return
+    }
+
     const toRemove: string[] = []
     for (const g of displayGroups) {
       if (!accepted.has(g.id)) continue
@@ -372,24 +385,12 @@ export default function DuplicatesPage() {
     setLoading(true)
     setError(null)
     try {
-      if (mode === "exact" && exactGroups.length > 0) {
-        const decisions: Record<string, string> = {}
-        for (const g of exactGroups) {
-          const dgId = g.full_digest
-          const keep = keepers[dgId] ?? g.files[0]
-          decisions[`${g.file_size}:${g.full_digest}`] = keep
-        }
-        await duplicatesApply({ source_dirs: [sourceDir], decisions, mode: "delete" })
-      } else {
-        // phash/cnn: delete non-keepers via duplicatesApply with file-path decisions
-        // ponytail: reuses exact apply path with synthetic keys; works because apply only reads the keep value
-        const decisions: Record<string, string> = {}
-        for (const g of displayGroups) {
-          if (!accepted.has(g.id)) continue
-          decisions[g.id] = keepers[g.id] ?? g.files[0].path
-        }
-        await duplicatesApply({ source_dirs: [sourceDir], decisions, mode: "delete" })
+      const decisions: Record<string, string> = {}
+      for (const g of exactGroups) {
+        const keep = keepers[g.full_digest] ?? g.files[0]
+        decisions[`${g.file_size}:${g.full_digest}`] = keep
       }
+      await duplicatesApply({ source_dirs: [sourceDir], decisions, mode: "delete" })
       setDeletedCount(toRemove.length)
       setShowSuccess(true)
     } catch (e: unknown) {
@@ -566,7 +567,20 @@ export default function DuplicatesPage() {
                 </h2>
                 <div className="flex gap-2">
                   {displayGroups.length > 0 && (
-                    <Button size="sm" variant="outline" onClick={acceptAll}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (mode !== "exact") {
+                          setError(t(
+                            "Apply is not yet supported for Near-duplicate / Scene-similar mode. Please use Exact mode to delete duplicates, or manually delete files.",
+                            "Anwenden wird für Ähnlichkeitsmodus noch nicht unterstützt. Bitte verwende den Exakt-Modus oder lösche Dateien manuell.",
+                          ))
+                          return
+                        }
+                        acceptAll()
+                      }}
+                    >
                       {t("Apply all recommendations", "Alle Empfehlungen übernehmen")}
                     </Button>
                   )}
@@ -634,7 +648,7 @@ export default function DuplicatesPage() {
                 ))}
 
                 {/* Empty state */}
-                {displayGroups.length === 0 && !scanning && (
+                {hasScan && displayGroups.length === 0 && !scanning && (
                   <div className="text-center py-12 space-y-2">
                     <Check className="h-10 w-10 text-green-500 mx-auto" />
                     <p className="font-medium">
