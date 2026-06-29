@@ -65,6 +65,7 @@ people-insightface-gpu = [
 ]
 duplicates = [
   "imagehash>=4.3.1",
+  "imagededup>=0.3.2",
   "Pillow>=10.0",
 ]
 

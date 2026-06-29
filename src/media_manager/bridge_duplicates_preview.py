@@ -56,7 +56,11 @@ def _serialize_group(group) -> dict:
 
 
 def cmd_preview() -> int:
-    """Scan exact duplicates from stdin JSON config, emit preview result."""
+    """Scan duplicates from stdin JSON config, emit preview result.
+
+    Supports mode param: "exact" (default), "phash", "cnn", "all".
+    Exact mode is unchanged from original behaviour.
+    """
     raw = sys.stdin.read()
     if not raw.strip():
         return _fail("Empty stdin. Expected JSON DuplicateScanConfig.")
@@ -70,6 +74,8 @@ def cmd_preview() -> int:
     if not source_dirs_raw:
         return _fail("source_dirs is required and must be non-empty.")
 
+    mode = payload.get("mode", "exact")  # "exact" | "phash" | "cnn" | "all"
+
     config = DuplicateScanConfig(
         source_dirs=[Path(p) for p in source_dirs_raw],
         include_patterns=tuple(payload.get("include_patterns", ())),
@@ -80,33 +86,55 @@ def cmd_preview() -> int:
         date_prefilter_threshold=payload.get("date_prefilter_threshold", 50),
     )
 
+    output: dict = {"kind": "preview", "mode": mode}
+
     try:
-        logger.info("Starting duplicate scan preview: %d source dirs", len(config.source_dirs))
-        use_fast = payload.get("fast", True)
-        tracker = SimpleProgressTracker()
-        if use_fast:
-            result = scan_exact_duplicates_fast(config, progress_callback=_progress_to_stderr, early_group_callback=_emit_early_group, tracker=tracker)
-        else:
-            result = scan_exact_duplicates(config, progress_callback=_progress_to_stderr, early_group_callback=_emit_early_group)
+        logger.info("Starting duplicate scan preview (mode=%s): %d source dirs", mode, len(config.source_dirs))
+
+        if mode in ("exact", "all"):
+            use_fast = payload.get("fast", True)
+            tracker = SimpleProgressTracker()
+            if use_fast:
+                result = scan_exact_duplicates_fast(config, progress_callback=_progress_to_stderr, early_group_callback=_emit_early_group, tracker=tracker)
+            else:
+                result = scan_exact_duplicates(config, progress_callback=_progress_to_stderr, early_group_callback=_emit_early_group)
+            output.update({
+                "scanned_files": result.scanned_files,
+                "size_candidate_groups": result.size_candidate_groups,
+                "size_candidate_files": result.size_candidate_files,
+                "sampled_files": result.sampled_files,
+                "hashed_files": result.hashed_files,
+                "exact_groups": [_serialize_group(g) for g in result.exact_groups],
+                "exact_duplicate_files": result.exact_duplicate_files,
+                "exact_duplicates": result.exact_duplicates,
+                "errors": result.errors,
+                "skipped_filtered_files": result.skipped_filtered_files,
+                "extension_summary": result.extension_summary,
+                "media_kind_summary": result.media_kind_summary,
+            })
+
+        if mode in ("phash", "cnn", "all"):
+            _img_exts = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
+            image_paths = [
+                p for d in config.source_dirs
+                for p in d.rglob("*")
+                if p.is_file() and p.suffix.lower() in _img_exts
+            ]
+
+        if mode in ("phash", "all"):
+            from media_manager.core.duplicate_phash import find_near_duplicates
+            phash_groups = find_near_duplicates(image_paths, threshold=payload.get("phash_threshold", 8))
+            output["phash_groups"] = [[str(p) for p in g] for g in phash_groups]
+
+        if mode in ("cnn", "all"):
+            from media_manager.core.duplicate_cnn import find_scene_duplicates
+            cnn_groups = find_scene_duplicates(image_paths, threshold=payload.get("cnn_threshold", 0.9))
+            output["cnn_groups"] = [[str(p) for p in g] for g in cnn_groups]
+
     except (OSError, ValueError, RuntimeError, TypeError, ImportError) as exc:
         logger.error("Duplicate scan preview failed: %s", exc)
         return _fail(f"Duplicate scan failed: {exc}")
 
-    output: dict = {
-        "kind": "preview",
-        "scanned_files": result.scanned_files,
-        "size_candidate_groups": result.size_candidate_groups,
-        "size_candidate_files": result.size_candidate_files,
-        "sampled_files": result.sampled_files,
-        "hashed_files": result.hashed_files,
-        "exact_groups": [_serialize_group(g) for g in result.exact_groups],
-        "exact_duplicate_files": result.exact_duplicate_files,
-        "exact_duplicates": result.exact_duplicates,
-        "errors": result.errors,
-        "skipped_filtered_files": result.skipped_filtered_files,
-        "extension_summary": result.extension_summary,
-        "media_kind_summary": result.media_kind_summary,
-    }
     print(json.dumps(output, ensure_ascii=False), flush=True)
     return 0
 
