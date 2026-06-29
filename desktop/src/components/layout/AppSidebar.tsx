@@ -9,9 +9,9 @@ import { Image, Users, Plane, FolderOpen, ScanSearch, Pencil, Settings, Sun, Moo
 import { DryRunToggle } from "@/components/shared/DryRunToggle"
 
 const NAV = [
-  { path: "/",           Icon: Image,       en: "Library",    de: "Bibliothek"   },
+  { path: "/library",    Icon: Image,       en: "Library",    de: "Bibliothek"   },
   { path: "/people",     Icon: Users,       en: "People",     de: "Personen"     },
-  { path: "/trips",      Icon: Plane,       en: "Trips",      de: "Trips"        },
+  { path: "/trip",       Icon: Plane,       en: "Trips",      de: "Trips"        },
   { path: "/organize",   Icon: FolderOpen,  en: "Organize",   de: "Organisieren" },
   { path: "/duplicates", Icon: ScanSearch,  en: "Duplicates", de: "Duplikate"    },
   { path: "/rename",     Icon: Pencil,      en: "Rename",     de: "Umbenennen"   },
@@ -49,8 +49,8 @@ export function AppSidebar() {
       <SidebarContent>
         <SidebarMenu>
           {NAV.map(({ path, Icon, en, de }) => {
-            const active = path === "/"
-              ? location.pathname === "/"
+            const active = path === "/library"
+              ? location.pathname === "/library"
               : location.pathname.startsWith(path)
             return (
               <SidebarMenuItem key={path}>
