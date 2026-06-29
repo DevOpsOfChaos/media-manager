@@ -63,6 +63,10 @@ people-insightface-gpu = [
   "insightface>=0.7.3",
   "onnxruntime-gpu>=1.17.0",
 ]
+duplicates = [
+  "imagehash>=4.3.1",
+  "Pillow>=10.0",
+]
 
 [project.scripts]
 media-manager = "media_manager.cli:main"
