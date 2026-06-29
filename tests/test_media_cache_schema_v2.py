@@ -40,3 +40,11 @@ def test_trip_photos(tmp_path):
     db.add_photo_to_trip(tid, "/photos/sunset.jpg")
     photos = db.get_trip_photos(tid)
     assert set(photos) == {"/photos/beach.jpg", "/photos/sunset.jpg"}
+    # idempotency: adding same photo twice yields one entry
+    db.add_photo_to_trip(tid, "/photos/beach.jpg")
+    photos2 = db.get_trip_photos(tid)
+    assert len(photos2) == 2  # still 2, not 3
+
+    # cascade: deleting trip removes photos
+    db.delete_trip(tid)
+    assert db.get_trip_photos(tid) == []
