@@ -5,12 +5,30 @@ from pathlib import Path
 from typing import Any
 
 from .app_services import read_json_object, write_json_object
-from .gui_i18n import DEFAULT_LANGUAGE, normalize_language
-from .gui_layout import DEFAULT_DENSITY, normalize_density
-from .gui_theme import DEFAULT_THEME, normalize_theme
 from .schema_migration import migrate_settings
 
 SETTINGS_SCHEMA_VERSION = "1.1"
+DEFAULT_LANGUAGE = "en"
+DEFAULT_DENSITY = "comfortable"
+DEFAULT_THEME = "modern-dark"
+_SUPPORTED_LANGUAGES = ("en", "de")
+_SUPPORTED_DENSITIES = ("compact", "comfortable", "spacious")
+_SUPPORTED_THEMES = ("modern-dark", "modern-light", "system")
+
+
+def normalize_language(value: str) -> str:
+    v = value.strip().lower()
+    return v if v in _SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
+
+
+def normalize_density(value: str) -> str:
+    v = value.strip().lower().replace("_", "-")
+    return v if v in _SUPPORTED_DENSITIES else DEFAULT_DENSITY
+
+
+def normalize_theme(value: str) -> str:
+    v = value.strip().lower().replace("_", "-")
+    return v if v in _SUPPORTED_THEMES else DEFAULT_THEME
 
 
 def default_gui_settings() -> dict[str, object]:

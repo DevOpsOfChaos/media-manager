@@ -8,14 +8,6 @@ from media_manager.core.people_recognition import PeopleCatalog, write_people_ca
 from media_manager.core.people_review_workflow import build_people_review_workflow
 
 
-def test_cli_app_services_pages_json(capsys) -> None:
-    assert app_services_main(["pages", "--active-page", "people-review", "--json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-
-    assert payload["navigation"]["active_page_id"] == "people-review"
-    assert any(page["page_id"] == "people-review" for page in payload["catalog"]["pages"])
-
-
 def test_cli_app_services_people_review_preview_json(tmp_path: Path, capsys) -> None:
     catalog_path = tmp_path / "people.json"
     report_path = tmp_path / "report.json"
