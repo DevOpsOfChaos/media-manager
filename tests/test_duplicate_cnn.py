@@ -1,6 +1,8 @@
 from pathlib import Path
 from unittest.mock import patch
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")
 
 
 def test_find_scene_duplicates_groups_similar():

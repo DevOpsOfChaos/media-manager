@@ -377,13 +377,23 @@ export default function TripPage() {
 
   const handleDeleteCatalogTrip = async (trip: TripCatalogEntry) => {
     if (!confirm(t(`Delete "${trip.name}"?`, `"${trip.name}" löschen?`))) return
-    await tripCatalogDelete(trip.id).catch(() => undefined)
+    try {
+      await tripCatalogDelete(trip.id)
+    } catch (e) {
+      toast("error", String(e).split("\n")[0].slice(0, 200))
+      return
+    }
     if (selectedCatalog?.id === trip.id) setSelectedCatalog(null)
     void loadCatalog()
   }
 
   const handleAcceptSuggestion = async (s: TripSuggestion) => {
-    await tripCatalogCreate({ name: s.name, start_date: s.start_date, end_date: s.end_date, cover_path: s.photos[0] ?? null }).catch(() => undefined)
+    try {
+      await tripCatalogCreate({ name: s.name, start_date: s.start_date, end_date: s.end_date, cover_path: s.photos[0] ?? null })
+    } catch (e) {
+      toast("error", String(e).split("\n")[0].slice(0, 200))
+      return
+    }
     setSuggestions((prev) => prev.filter((x) => x !== s))
     void loadCatalog()
   }

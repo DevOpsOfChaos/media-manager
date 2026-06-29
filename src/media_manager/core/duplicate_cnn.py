@@ -8,7 +8,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # ponytail: soft dep — real use needs `pip install numpy`
+    np = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +25,9 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
 
 def _compute_embeddings(paths: list[Path]) -> dict[str, np.ndarray]:
     """Return {str_path: embedding_vector} using imagededup CNN encoder."""
+    if np is None:
+        logger.warning("numpy not installed; CNN duplicate scan unavailable")
+        return {}
     try:
         from imagededup.methods import CNN
         encoder = CNN()
