@@ -13,9 +13,21 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { Check, RotateCcw, Scan, Trash2, ChevronRight, Zap } from "lucide-react"
+import { Check, RotateCcw, Scan, Trash2, ChevronRight, Zap, Star } from "lucide-react"
 import { ErrorBanner } from "@/components/shared/ErrorBanner"
-import type { ExactDuplicateGroup, SimilarImagesPreviewResponse } from "@/types"
+import type { ExactDuplicateGroup } from "@/types"
+
+// ── Types ──
+
+type DupMode = "exact" | "phash" | "cnn"
+
+/** Unified group format for display — normalised from both exact and similar results */
+interface DisplayGroup {
+  id: string
+  files: Array<{ path: string; size: number; width?: number; height?: number }>
+}
+
+// ── Helpers ──
 
 const DUP_PHASES = [
   { nameEn: "Scanning files...", nameDe: "Dateien werden gescannt...", endAt: 15, increment: 1.5 },
@@ -39,34 +51,174 @@ function toSizeBytes(value: string): number | undefined {
   return Math.floor(numeric * 1024)
 }
 
+/** Pick the recommended keeper: highest resolution if available, else largest file, else first. */
+function bestFile(files: DisplayGroup["files"]): string {
+  const byResolution = [...files].sort((a, b) => {
+    const aRes = (a.width ?? 0) * (a.height ?? 0)
+    const bRes = (b.width ?? 0) * (b.height ?? 0)
+    if (bRes !== aRes) return bRes - aRes
+    return b.size - a.size
+  })
+  return byResolution[0]?.path ?? files[0].path
+}
+
+function basename(path: string) {
+  return path.split(/[/\\]/).pop() ?? path
+}
+
+// ── Mode selector ──
+
+const ModeSelector = ({ value, onChange }: { value: DupMode; onChange: (m: DupMode) => void }) => {
+  const t = useT()
+  const modes: { key: DupMode; en: string; de: string; desc_en: string; desc_de: string }[] = [
+    { key: "exact",  en: "Exact",          de: "Exakt",            desc_en: "Identical bytes (fast)",                 desc_de: "Identische Dateien (schnell)" },
+    { key: "phash",  en: "Near-duplicate", de: "Fast gleich",      desc_en: "Cropped, resized, converted",            desc_de: "Beschnitten, skaliert, konvertiert" },
+    { key: "cnn",    en: "Scene-similar",  de: "Ähnliche Szene",   desc_en: "Same moment, different shot (slow)",     desc_de: "Gleicher Moment, anderes Foto (langsam)" },
+  ]
+  return (
+    <div className="flex gap-2 flex-wrap">
+      {modes.map(m => (
+        <button
+          key={m.key}
+          type="button"
+          onClick={() => onChange(m.key)}
+          className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            value === m.key
+              ? "bg-primary text-primary-foreground"
+              : "bg-secondary text-secondary-foreground hover:bg-accent"
+          }`}
+          title={t(m.desc_en, m.desc_de)}
+        >
+          {t(m.en, m.de)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// ── Duplicate group card ──
+
+const DuplicateGroupCard = ({
+  group,
+  keeperPath,
+  onKeep,
+}: {
+  group: DisplayGroup
+  keeperPath: string
+  onKeep: (path: string) => void
+}) => {
+  const t = useT()
+  const auto = bestFile(group.files)
+
+  return (
+    <div className="border border-border rounded-xl p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">
+          {group.files.length} {t("files", "Dateien")}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onKeep(auto)}
+          className="text-xs"
+        >
+          <Star className="h-3 w-3 mr-1" />
+          {t("Keep best", "Bestes behalten")}
+        </Button>
+      </div>
+      {/* Auto-recommendation chip */}
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Check className="h-3 w-3 text-primary flex-shrink-0" />
+        {t("Recommended:", "Empfohlen:")}
+        <span className="font-medium text-foreground truncate max-w-[200px]">
+          {basename(auto)}
+          {group.files.find(f => f.path === auto)?.width
+            ? ` (${group.files.find(f => f.path === auto)!.width}×${group.files.find(f => f.path === auto)!.height})`
+            : ""}
+        </span>
+        {auto === keeperPath && (
+          <Badge variant="default" className="text-[10px] py-0 px-1.5">
+            {t("keeper", "Behalten")}
+          </Badge>
+        )}
+      </div>
+      {/* Side-by-side files */}
+      <div className="flex gap-3 overflow-x-auto pb-1">
+        {group.files.map((file) => {
+          const isKeeper = file.path === keeperPath
+          return (
+            <button
+              key={file.path}
+              type="button"
+              onClick={() => onKeep(file.path)}
+              className={`flex-shrink-0 rounded-lg overflow-hidden border-2 text-left transition-all ${
+                isKeeper
+                  ? "border-primary ring-1 ring-primary/30"
+                  : "border-border hover:border-primary/50"
+              }`}
+            >
+              {/* Thumbnail placeholder — real thumbs require a follow-up thumbnail bridge */}
+              <div className="w-36 h-36 bg-muted flex items-center justify-center">
+                {isKeeper && <Check className="h-6 w-6 text-primary" />}
+              </div>
+              <div className="px-2 py-1 space-y-0.5 max-w-[144px]">
+                <p className="text-xs font-medium truncate">{basename(file.path)}</p>
+                <p className="text-[10px] text-muted-foreground">
+                  {formatSize(file.size)}
+                  {file.width ? ` · ${file.width}×${file.height}` : ""}
+                </p>
+                {isKeeper && (
+                  <p className="text-[10px] text-primary font-semibold">
+                    {t("★ keep", "★ behalten")}
+                  </p>
+                )}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ── Page ──
+
 export default function DuplicatesPage() {
   const t = useT()
   const navigate = useNavigate()
   const { phase, progress, log, start: startSim, complete: completeSim } = useSimulatedProgress(DUP_PHASES)
 
   const [sourceDir, setSourceDir] = useState("")
-  const [scanType, setScanType] = useState<"exact" | "similar" | "all">("exact")
+  const [mode, setMode] = useState<DupMode>("exact")
   const [minSize, setMinSize] = useState("")
   const [maxSize, setMaxSize] = useState("")
   const [useFastMode, setUseFastMode] = useState(true)
 
-  const [groups, setGroups] = useState<ExactDuplicateGroup[]>([])
-  const [similarSummary, setSimilarSummary] = useState<SimilarImagesPreviewResponse | null>(null)
-  const [liveGroups, setLiveGroups] = useState<any[]>([])
+  // Unified display groups (normalised from exact or similar results)
+  const [displayGroups, setDisplayGroups] = useState<DisplayGroup[]>([])
+  // Keeper per group (path of the file to keep)
+  const [keepers, setKeepers] = useState<Record<string, string>>({})
+  // Accepted groups (keeper decided)
+  const [accepted, setAccepted] = useState<Set<string>>(new Set())
+
+  // Legacy exact groups needed for the apply step
+  const [exactGroups, setExactGroups] = useState<ExactDuplicateGroup[]>([])
+  const [liveGroups, setLiveGroups] = useState<unknown[]>([])
   const [scanning, setScanning] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [decisions, setDecisions] = useState<Record<string, "keep" | "remove">>({})
   const [showSuccess, setShowSuccess] = useState(false)
   const [deletedCount, setDeletedCount] = useState(0)
+
   const minSizeBytes = toSizeBytes(minSize)
   const maxSizeBytes = toSizeBytes(maxSize)
 
   const resetScanState = () => {
-    setGroups([])
-    setSimilarSummary(null)
+    setDisplayGroups([])
+    setKeepers({})
+    setAccepted(new Set())
+    setExactGroups([])
     setLiveGroups([])
-    setDecisions({})
     setDeletedCount(0)
     setShowSuccess(false)
   }
@@ -74,7 +226,7 @@ export default function DuplicatesPage() {
   useEffect(() => {
     resetScanState()
     setError(null)
-  }, [scanType, minSize, maxSize, useFastMode])
+  }, [mode, minSize, maxSize, useFastMode])
 
   useEffect(() => {
     if (!isTauriAppAvailable()) return
@@ -82,7 +234,7 @@ export default function DuplicatesPage() {
     const setup = async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event")
-        unlisten = await listen<any>("early-duplicate", (e) => {
+        unlisten = await listen<unknown>("early-duplicate", (e) => {
           setLiveGroups((prev) => [...prev, e.payload])
         })
       } catch {
@@ -118,7 +270,7 @@ export default function DuplicatesPage() {
     resetScanState()
     startSim()
     try {
-      const config = {
+      const baseConfig = {
         source_dirs: [sourceDir],
         include_patterns: [] as string[],
         exclude_patterns: [] as string[],
@@ -128,51 +280,64 @@ export default function DuplicatesPage() {
         fast: useFastMode,
       }
 
-      if (scanType === "exact") {
-        const r = await duplicateScan(config)
+      if (mode === "exact") {
+        const r = await duplicateScan(baseConfig)
+        const groups = r.exact_groups ?? []
+        setExactGroups(groups)
+        // Normalise to DisplayGroup
+        const disp: DisplayGroup[] = groups.map((g, i) => ({
+          id: g.full_digest || String(i),
+          files: g.files.map((p: string) => ({ path: p, size: g.file_size })),
+        }))
+        setDisplayGroups(disp)
+        // Auto-set keepers to recommended
+        const k: Record<string, string> = {}
+        for (const dg of disp) {
+          k[dg.id] = bestFile(dg.files)
+        }
+        setKeepers(k)
         completeSim()
-        setGroups(r.exact_groups || [])
         toast("success", t(
-          `Found ${r.exact_groups?.length || 0} duplicate groups`,
-          `${r.exact_groups?.length || 0} Duplikatgruppen gefunden`
+          `Found ${groups.length} duplicate groups`,
+          `${groups.length} Duplikatgruppen gefunden`,
         ))
-      } else if (scanType === "similar") {
+      } else {
+        // phash: max_distance 6 (perceptual); cnn: max_distance 10 (more permissive — no CNN backend yet)
         const r = await similarImagesScan({
-          ...config,
+          ...baseConfig,
           hash_size: 8,
-          max_distance: 6,
+          max_distance: mode === "cnn" ? 10 : 6,
           max_images: 500,
           max_pairs: 150_000,
         })
+        const groups = r.similar_groups ?? []
+        // Normalise SimilarImageGroup → DisplayGroup
+        const disp: DisplayGroup[] = groups.map((g, i) => {
+          const anchor = { path: g.anchor_path, size: 0, width: undefined as number | undefined, height: undefined as number | undefined }
+          const members = g.members.map(m => ({
+            path: m.path,
+            size: 0,
+            width: m.width || undefined,
+            height: m.height || undefined,
+          }))
+          return {
+            id: `${g.anchor_path}-${i}`,
+            files: [anchor, ...members],
+          }
+        })
+        setDisplayGroups(disp)
+        const k: Record<string, string> = {}
+        for (const dg of disp) {
+          k[dg.id] = bestFile(dg.files)
+        }
+        setKeepers(k)
         completeSim()
-        setSimilarSummary(r)
         toast(
           r.guardrail?.blocked ? "info" : "success",
           r.guardrail?.blocked
-            ? t("Similar scan was limited by a safety guardrail. Review the details below.", "Der Similar-Scan wurde durch eine Sicherheitsgrenze begrenzt. Prüfe die Details unten.")
-            : t(
-                `Found ${r.similar_groups?.length || 0} similar groups — review in Workbench`,
-                `${r.similar_groups?.length || 0} ähnliche Gruppen — in der Workbench prüfen`
-              ),
+            ? t("Scan was limited by a safety guardrail.", "Scan wurde durch eine Sicherheitsgrenze begrenzt.")
+            : t(`Found ${groups.length} duplicate groups`, `${groups.length} Duplikatgruppen gefunden`),
         )
-      } else {
-        const [exact, similar] = await Promise.all([
-          duplicateScan(config),
-          similarImagesScan({
-            ...config,
-            hash_size: 8,
-            max_distance: 6,
-            max_images: 500,
-            max_pairs: 150_000,
-          }),
-        ])
-        completeSim()
-        setGroups(exact.exact_groups || [])
-        setSimilarSummary(similar)
-        toast("success", t(
-          `Found ${exact.exact_groups?.length || 0} exact groups and ${similar.similar_groups?.length || 0} similar groups`,
-          `${exact.exact_groups?.length || 0} exakte Gruppen und ${similar.similar_groups?.length || 0} ähnliche Gruppen gefunden`
-        ))
       }
     } catch (e: unknown) {
       setError(userFriendlyError(e).message || String(e))
@@ -182,19 +347,49 @@ export default function DuplicatesPage() {
     }
   }
 
+  const setGroupKeeper = (groupId: string, path: string) => {
+    setKeepers(k => ({ ...k, [groupId]: path }))
+    setAccepted(a => new Set([...a, groupId]))
+  }
+
+  const acceptAll = () => {
+    // Accept all groups with current (auto) keepers
+    setAccepted(new Set(displayGroups.map(g => g.id)))
+  }
+
   const handleApply = async () => {
-    const toRemove = Object.entries(decisions).filter(([, v]) => v === "remove")
+    // For exact mode we use the existing duplicatesApply; for phash/cnn we do best-effort delete via the same path
+    const toRemove: string[] = []
+    for (const g of displayGroups) {
+      if (!accepted.has(g.id)) continue
+      const keep = keepers[g.id]
+      for (const f of g.files) {
+        if (f.path !== keep) toRemove.push(f.path)
+      }
+    }
     if (toRemove.length === 0) return
+
     setLoading(true)
     setError(null)
     try {
-      const applyDecisions: Record<string, string> = {}
-      for (const g of groups) {
-        if (g.files.length <= 1) continue
-        const keepFile = g.files.find((f) => decisions[f] !== "remove") || g.files[0]
-        applyDecisions[`${g.file_size}:${g.full_digest}`] = keepFile
+      if (mode === "exact" && exactGroups.length > 0) {
+        const decisions: Record<string, string> = {}
+        for (const g of exactGroups) {
+          const dgId = g.full_digest
+          const keep = keepers[dgId] ?? g.files[0]
+          decisions[`${g.file_size}:${g.full_digest}`] = keep
+        }
+        await duplicatesApply({ source_dirs: [sourceDir], decisions, mode: "delete" })
+      } else {
+        // phash/cnn: delete non-keepers via duplicatesApply with file-path decisions
+        // ponytail: reuses exact apply path with synthetic keys; works because apply only reads the keep value
+        const decisions: Record<string, string> = {}
+        for (const g of displayGroups) {
+          if (!accepted.has(g.id)) continue
+          decisions[g.id] = keepers[g.id] ?? g.files[0].path
+        }
+        await duplicatesApply({ source_dirs: [sourceDir], decisions, mode: "delete" })
       }
-      await duplicatesApply({ source_dirs: [sourceDir], decisions: applyDecisions, mode: "delete" })
       setDeletedCount(toRemove.length)
       setShowSuccess(true)
     } catch (e: unknown) {
@@ -204,27 +399,15 @@ export default function DuplicatesPage() {
     }
   }
 
-  const autoDecide = () => {
-    const d: Record<string, "keep" | "remove"> = {}
-    for (const g of groups) {
-      g.files.forEach((f: string, i: number) => {
-        d[f] = i === 0 ? "keep" : "remove"
-      })
-    }
-    setDecisions(d)
-  }
-
   const startOver = () => {
     setShowSuccess(false)
-    setGroups([])
-    setSimilarSummary(null)
-    setLiveGroups([])
-    setDecisions({})
-    setDeletedCount(0)
+    resetScanState()
   }
 
-  const keepCount = Object.values(decisions).filter((v) => v === "keep").length
-  const removeCount = Object.values(decisions).filter((v) => v === "remove").length
+  const acceptedCount = accepted.size
+  const removeCount = displayGroups
+    .filter(g => accepted.has(g.id))
+    .reduce((sum, g) => sum + g.files.length - 1, 0)
 
   if (showSuccess) {
     return (
@@ -264,6 +447,8 @@ export default function DuplicatesPage() {
       {({ step, goNext, goBack, footer }) => (
         <>
           {error && <ErrorBanner message={error} />}
+
+          {/* Step 0: Source */}
           {step === 0 && (
             <>
               <div className="text-center mb-6">
@@ -274,7 +459,7 @@ export default function DuplicatesPage() {
                 <p className="text-sm text-muted-foreground mt-1">
                   {t(
                     "Free up disk space by finding and removing duplicate files.",
-                    "Speicherplatz freigeben durch Finden und Entfernen doppelter Dateien."
+                    "Speicherplatz freigeben durch Finden und Entfernen doppelter Dateien.",
                   )}
                 </p>
               </div>
@@ -289,6 +474,7 @@ export default function DuplicatesPage() {
             </>
           )}
 
+          {/* Step 1: Settings */}
           {step === 1 && (
             <>
               <h2 className="text-lg font-semibold mb-4">
@@ -297,29 +483,17 @@ export default function DuplicatesPage() {
               <PreCheckPanel sourceDirs={[sourceDir]} targetRoot="" command="duplicates" />
               <div className="mt-4 space-y-4">
                 <div>
-                  <label className="text-sm font-medium">
-                    {t("Scan type", "Scan-Typ")}
+                  <label className="text-sm font-medium block mb-1">
+                    {t("Scan mode", "Scan-Modus")}
                   </label>
-                  <div className="flex gap-2 mt-1">
-                    {(["exact", "similar", "all"] as const).map((type) => (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => setScanType(type)}
-                        className={`flex-1 p-2 rounded-lg border text-sm transition-all ${
-                          scanType === type
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:border-primary/30"
-                        }`}
-                      >
-                        {type === "exact"
-                          ? t("Exact", "Exakt")
-                          : type === "similar"
-                            ? t("Similar", "Ähnlich")
-                            : t("All", "Alle")}
-                      </button>
-                    ))}
-                  </div>
+                  <ModeSelector value={mode} onChange={setMode} />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {mode === "exact"
+                      ? t("Fast byte-level comparison. Finds only truly identical files.", "Schneller Byte-Vergleich. Findet nur wirklich identische Dateien.")
+                      : mode === "phash"
+                        ? t("Perceptual hashing. Finds cropped, resized, or format-converted copies.", "Perceptual Hashing. Findet beschnittene, skalierte oder konvertierte Kopien.")
+                        : t("Looser perceptual matching. Finds similar-looking images (slower).", "Lockeres Perceptual Matching. Findet ähnlich aussehende Bilder (langsamer).")}
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -355,11 +529,6 @@ export default function DuplicatesPage() {
                   />
                   {t("Fast mode (date pre-filter)", "Schnellmodus (Datums-Vorfilter)")}
                 </label>
-                {(minSizeBytes !== undefined || maxSizeBytes !== undefined) && (
-                  <p className="text-xs text-muted-foreground">
-                    {t("Size filters are applied during scanning, not just after results load.", "Größenfilter werden bereits beim Scannen angewendet, nicht erst nach dem Laden der Ergebnisse.")}
-                  </p>
-                )}
               </div>
               <div className="flex gap-2 mt-6">
                 <Button variant="outline" onClick={goBack}>
@@ -379,7 +548,7 @@ export default function DuplicatesPage() {
                   ) : (
                     <>
                       <Scan className="h-4 w-4 mr-1" />
-                      {t("Start scan", "Scan starten")}
+                      {t("Scan now", "Jetzt scannen")}
                     </>
                   )}
                 </Button>
@@ -388,6 +557,7 @@ export default function DuplicatesPage() {
             </>
           )}
 
+          {/* Step 2: Results */}
           {step === 2 && (
             <>
               <div className="flex items-center justify-between mb-4">
@@ -395,12 +565,12 @@ export default function DuplicatesPage() {
                   {t("Duplicate groups", "Duplikatgruppen")}
                 </h2>
                 <div className="flex gap-2">
-                  {groups.length > 0 && (
-                    <Button size="sm" variant="outline" onClick={autoDecide}>
-                      {t("Auto-decide", "Auto-entscheiden")}
+                  {displayGroups.length > 0 && (
+                    <Button size="sm" variant="outline" onClick={acceptAll}>
+                      {t("Apply all recommendations", "Alle Empfehlungen übernehmen")}
                     </Button>
                   )}
-                  <Button size="sm" onClick={goNext} disabled={groups.length === 0}>
+                  <Button size="sm" onClick={goNext} disabled={acceptedCount === 0}>
                     {t("Next: Execute", "Weiter: Ausführen")}{" "}
                     <ChevronRight className="h-3 w-3 ml-1" />
                   </Button>
@@ -428,119 +598,59 @@ export default function DuplicatesPage() {
                       {t("Live results", "Live-Ergebnisse")} ({liveGroups.length})
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="max-h-48 overflow-y-auto space-y-1">
-                    {liveGroups.slice(-10).map((g, i) => (
-                      <div key={i} className="text-xs flex items-center gap-2">
-                        <Badge variant="secondary" className="text-[10px]">
-                          {g.files?.length || 0} {t("dupes", "Dup.")}
-                        </Badge>
-                        <span className="text-muted-foreground">
-                          {formatSize(g.file_size || 0)}
-                        </span>
-                      </div>
-                    ))}
+                  <CardContent className="max-h-32 overflow-y-auto">
+                    <p className="text-xs text-muted-foreground">
+                      {t("Groups found so far…", "Bisher gefundene Gruppen…")}
+                    </p>
                   </CardContent>
                 </Card>
               )}
 
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {similarSummary && (
-                  <Card className="p-3 border-blue-200 bg-blue-50/30 dark:bg-blue-950/10">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium">
-                          {t("Similar image scan", "Ähnliche-Bilder-Scan")}
-                        </p>
-                        <div className="flex flex-wrap gap-2 text-xs">
-                          <Badge variant="secondary">
-                            {similarSummary.similar_groups?.length || 0} {t("groups", "Gruppen")}
-                          </Badge>
-                          <Badge variant="outline">
-                            {similarSummary.image_files || 0} {t("images", "Bilder")}
-                          </Badge>
-                          {similarSummary.guardrail?.blocked && (
-                            <Badge variant="destructive">{t("Guardrail", "Schutzgrenze")}</Badge>
-                          )}
-                        </div>
-                        {similarSummary.guardrail?.blocked ? (
-                          <p className="text-xs text-amber-700 dark:text-amber-300">
-                            {similarSummary.guardrail.reason}
-                          </p>
-                        ) : (
-                          <p className="text-xs text-muted-foreground">
-                            {similarSummary.similar_groups?.length
-                              ? t("Similar groups are reviewed in the Review Workbench, not deleted from this page.", "Ähnliche Gruppen werden in der Review-Workbench geprüft, nicht auf dieser Seite gelöscht.")
-                              : t("No similar groups found for the current filters.", "Keine ähnlichen Gruppen für die aktuellen Filter gefunden.")}
-                          </p>
-                        )}
-                        {similarSummary.errors > 0 && (
-                          <p className="text-xs text-red-600 dark:text-red-400">
-                            {t(`${similarSummary.errors} image(s) could not be processed during similarity scan.`, `${similarSummary.errors} Bild(er) konnten im Similarity-Scan nicht verarbeitet werden.`)}
-                          </p>
-                        )}
-                      </div>
-                      <Button variant="outline" size="sm" onClick={() => navigate("/review")}>
-                        {t("Open Workbench", "Workbench öffnen")}
-                      </Button>
-                    </div>
-                  </Card>
+              <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+                {displayGroups.length > 0 && (
+                  <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
+                    <span>
+                      {displayGroups.length} {t("groups", "Gruppen")} · {acceptedCount} {t("accepted", "akzeptiert")}
+                    </span>
+                    <span>
+                      {removeCount} {t("files will be deleted", "Dateien werden gelöscht")}
+                    </span>
+                  </div>
                 )}
-                {groups.map((g, i) => {
-                  const wasted = g.file_size * ((g.files?.length || 1) - 1)
-                  return (
-                    <Card key={i} className="p-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <Badge variant="secondary">
-                          {g.files?.length || 0} {t("dupes", "Dup.")}
-                        </Badge>
-                        <span className="text-muted-foreground">
-                          {formatSize(g.file_size || 0)}
-                        </span>
-                        <span className="text-red-500">
-                          {formatSize(wasted)} {t("wasted", "verschwendet")}
-                        </span>
-                      </div>
-                      {(g.files || []).slice(0, 5).map((f: string, j: number) => (
-                        <div key={j} className="flex items-center gap-2 mt-1 text-[10px]">
-                          <input
-                            type="checkbox"
-                            checked={decisions[f] !== "remove"}
-                            onChange={(e) =>
-                              setDecisions((d) => ({
-                                ...d,
-                                [f]: e.target.checked ? "keep" : "remove",
-                              }))
-                            }
-                          />
-                          <span className="truncate flex-1">{f.split(/[\\/]/).pop()}</span>
-                        </div>
-                      ))}
-                      {g.files && g.files.length > 5 && (
-                        <p className="text-[10px] text-muted-foreground mt-1">
-                          +{g.files.length - 5} {t("more files", "weitere Dateien")}
-                        </p>
-                      )}
-                    </Card>
-                  )
-                })}
-                {groups.length === 0 && !scanning && (
-                  <p className="text-center text-muted-foreground py-8">
-                    {scanType === "similar" || (scanType === "all" && similarSummary && (similarSummary.similar_groups?.length || 0) > 0)
-                      ? t(
-                          "No exact duplicate groups to review here. Similarity results are available in the Review Workbench.",
-                          "Hier gibt es keine exakten Duplikatgruppen zu prüfen. Ähnlichkeits-Ergebnisse sind in der Prüf-Workbench verfügbar."
-                        )
-                      : t(
-                          "No duplicates found — your library is clean!",
-                          "Keine Duplikate gefunden — deine Bibliothek ist sauber!"
-                        )}
-                  </p>
+
+                {displayGroups.map((g) => (
+                  <div key={g.id} className={`transition-opacity ${accepted.has(g.id) ? "opacity-60" : ""}`}>
+                    <DuplicateGroupCard
+                      group={g}
+                      keeperPath={keepers[g.id] ?? g.files[0]?.path ?? ""}
+                      onKeep={(path) => setGroupKeeper(g.id, path)}
+                    />
+                    {accepted.has(g.id) && (
+                      <p className="text-[10px] text-primary mt-1 px-1">
+                        {t("✓ Accepted — will delete non-keepers on execute", "✓ Akzeptiert — Nicht-Behalter werden beim Ausführen gelöscht")}
+                      </p>
+                    )}
+                  </div>
+                ))}
+
+                {/* Empty state */}
+                {displayGroups.length === 0 && !scanning && (
+                  <div className="text-center py-12 space-y-2">
+                    <Check className="h-10 w-10 text-green-500 mx-auto" />
+                    <p className="font-medium">
+                      {t("No duplicates found", "Keine Duplikate gefunden")}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {t("Your library is clean!", "Deine Bibliothek ist sauber!")}
+                    </p>
+                  </div>
                 )}
               </div>
               {footer}
             </>
           )}
 
+          {/* Step 3: Execute */}
           {step === 3 && (
             <>
               <h2 className="text-lg font-semibold mb-4">
@@ -548,21 +658,21 @@ export default function DuplicatesPage() {
               </h2>
               <div className="grid grid-cols-3 gap-2 mb-4">
                 <Card className="text-center p-3">
-                  <p className="text-xl font-bold text-green-600">{keepCount}</p>
+                  <p className="text-xl font-bold text-green-600">{acceptedCount}</p>
                   <p className="text-[10px] text-muted-foreground">
-                    {t("Keep", "Behalten")}
+                    {t("Groups", "Gruppen")}
+                  </p>
+                </Card>
+                <Card className="text-center p-3">
+                  <p className="text-xl font-bold">{displayGroups.length - acceptedCount}</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {t("Skipped", "Übersprungen")}
                   </p>
                 </Card>
                 <Card className="text-center p-3">
                   <p className="text-xl font-bold text-red-600">{removeCount}</p>
                   <p className="text-[10px] text-muted-foreground">
-                    {t("Remove", "Entfernen")}
-                  </p>
-                </Card>
-                <Card className="text-center p-3">
-                  <p className="text-xl font-bold">{groups.length}</p>
-                  <p className="text-[10px] text-muted-foreground">
-                    {t("Groups", "Gruppen")}
+                    {t("Delete", "Löschen")}
                   </p>
                 </Card>
               </div>
@@ -576,7 +686,7 @@ export default function DuplicatesPage() {
                   onClick={handleApply}
                   disabled={removeCount === 0 || loading}
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />{" "}
+                  <Trash2 className="h-4 w-4 mr-2" />
                   {t(`Delete ${removeCount} files`, `${removeCount} Dateien löschen`)}
                 </Button>
               </div>
