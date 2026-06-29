@@ -80,7 +80,7 @@ export default function LibraryPage() {
                 }}
               >
                 {row.type === "header" ? (
-                  <h2 className="text-sm font-semibold text-muted-foreground py-2 sticky top-0 bg-background">
+                  <h2 className="text-sm font-semibold text-muted-foreground py-2 bg-background">
                     {row.label}
                   </h2>
                 ) : (
