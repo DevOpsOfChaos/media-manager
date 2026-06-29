@@ -55,6 +55,14 @@ people-face-recognition = [
   "dlib-bin>=20.0.1; platform_system == 'Windows' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')",
   "dlib>=19.24; platform_system != 'Windows'",
 ]
+people-insightface = [
+  "insightface>=0.7.3",
+  "onnxruntime>=1.17.0",
+]
+people-insightface-gpu = [
+  "insightface>=0.7.3",
+  "onnxruntime-gpu>=1.17.0",
+]
 
 [project.scripts]
 media-manager = "media_manager.cli:main"

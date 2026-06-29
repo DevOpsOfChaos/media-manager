@@ -13,7 +13,10 @@ from media_manager.core.path_filters import path_is_included_by_patterns
 from media_manager.media_formats import list_supported_similar_image_extensions, normalize_extensions
 from media_manager.sorter import iter_media_files
 
+import logging
 import weakref
+
+logger = logging.getLogger(__name__)
 
 _embedding_cache = weakref.WeakValueDictionary()
 
@@ -25,10 +28,10 @@ def cache_embedding(image_path: str, embedding: list[float]) -> None:
 
 from media_manager.constants import DEFAULT_TOLERANCE
 
-SCHEMA_VERSION = 1
-DEFAULT_BACKEND = "auto"
-STRONG_BACKEND = "dlib"
-BACKEND_CHOICES = ("auto", "dlib", "face-recognition", "opencv")
+SCHEMA_VERSION = 2  # bump: insightface embeddings are 512-dim, incompatible with dlib 128-dim
+DEFAULT_BACKEND = "insightface"
+STRONG_BACKEND = "insightface"
+BACKEND_CHOICES = ("auto", "insightface", "dlib", "face-recognition", "opencv")
 SUPPORTED_FACE_IMAGE_EXTENSIONS = frozenset(list_supported_similar_image_extensions())
 
 
@@ -190,15 +193,17 @@ class BackendStatus:
     matching_available: bool
     unknown_grouping_available: bool
     next_action: str
+    insightface_available: bool = False
 
     @property
     def strong_backend_available(self) -> bool:
-        return self.dlib_available or self.face_recognition_available
+        return self.insightface_available or self.dlib_available or self.face_recognition_available
 
     def to_dict(self) -> dict[str, object]:
         return {
             "selected_backend": self.selected_backend,
             "available": self.available,
+            "insightface_available": self.insightface_available,
             "dlib_available": self.dlib_available,
             "face_recognition_available": self.face_recognition_available,
             "opencv_available": self.opencv_available,
@@ -209,8 +214,10 @@ class BackendStatus:
                 "unknown_face_grouping": self.unknown_grouping_available,
             },
             "install_guidance": {
-                "recommended_windows_extra": "people",
-                "strong_backend_extra": "people-dlib",
+                "recommended_windows_extra": "people-insightface",
+                "strong_backend_extra": "people-insightface",
+                "gpu_extra": "people-insightface-gpu",
+                "dlib_extra": "people-dlib",
                 "opencv_only_extra": "people-opencv",
                 "legacy_alias_extra": "people-face-recognition",
             },
@@ -355,6 +362,8 @@ def _validate_backend_name(backend: str) -> str:
         normalized = "dlib"
     if normalized == "face-recognition" or normalized == "face-recognition-package":
         normalized = "face-recognition"
+    if normalized in {"insight-face", "insightface"}:
+        normalized = "insightface"
     if normalized not in BACKEND_CHOICES:
         raise ValueError(f"Unsupported people recognition backend: {backend}")
     return normalized
@@ -362,6 +371,11 @@ def _validate_backend_name(backend: str) -> str:
 
 def inspect_people_backend(preferred_backend: str = DEFAULT_BACKEND) -> BackendStatus:
     preferred = _validate_backend_name(preferred_backend)
+    try:
+        from media_manager.core.people_insightface import insightface_available as _if_avail
+        insight_available = _if_avail()
+    except Exception:
+        insight_available = False
     dlib_backend = _load_dlib_backend()
     face_backend = _load_backend()
     opencv_backend = _load_opencv_backend()
@@ -372,7 +386,11 @@ def inspect_people_backend(preferred_backend: str = DEFAULT_BACKEND) -> BackendS
     selected: str | None = None
     matching_available = False
     grouping_available = False
-    if preferred in {"auto", "dlib", "face-recognition"} and dlib_available:
+    if preferred in {"auto", "insightface"} and insight_available:
+        selected = "insightface"
+        matching_available = True
+        grouping_available = True
+    elif preferred in {"auto", "dlib", "face-recognition"} and dlib_available:
         selected = "dlib"
         matching_available = True
         grouping_available = True
@@ -384,14 +402,20 @@ def inspect_people_backend(preferred_backend: str = DEFAULT_BACKEND) -> BackendS
         selected = "opencv"
     available = selected is not None
 
-    if selected == "dlib":
-        next_action = "Best local backend is available: dlib wheel backend with face embeddings and named-person matching."
+    if selected == "insightface":
+        next_action = "InsightFace backend active: 512-dim embeddings with GPU auto-detection."
+    elif selected == "dlib":
+        next_action = "dlib backend active: 128-dim embeddings with named-person matching."
     elif selected == "face-recognition":
         next_action = "Legacy face_recognition backend is available with face embeddings and named-person matching."
     elif selected == "opencv":
         next_action = (
             "OpenCV face detection is available. Named-person matching is disabled; "
-            "install the people-dlib extra for the stronger local recognition backend."
+            "install the people-insightface extra for the stronger local recognition backend."
+        )
+    elif preferred == "insightface":
+        next_action = (
+            "InsightFace is not installed. Run: python -m pip install -e .[people-insightface]"
         )
     elif preferred in {"dlib", "face-recognition"}:
         next_action = (
@@ -401,11 +425,12 @@ def inspect_people_backend(preferred_backend: str = DEFAULT_BACKEND) -> BackendS
     elif preferred == "opencv":
         next_action = "The OpenCV backend is not installed or could not be loaded. Run: python -m pip install -e .[people-opencv]"
     else:
-        next_action = "Install a people backend. Recommended on Windows: python -m pip install -e .[people]"
+        next_action = "Install a people backend. Recommended: python -m pip install -e .[people-insightface]"
 
     return BackendStatus(
         selected_backend=selected,
         available=available,
+        insightface_available=insight_available,
         dlib_available=dlib_available,
         face_recognition_available=face_available,
         opencv_available=opencv_available,
@@ -749,6 +774,15 @@ def _detect_faces_with_opencv(path: Path, backend) -> list[tuple[FaceBox, tuple[
 
 def _selected_backend(preferred_backend: str):
     preferred = _validate_backend_name(preferred_backend)
+    if preferred in {"auto", "insightface"}:
+        try:
+            from media_manager.core.people_insightface import insightface_available, detect_faces_insightface
+            if insightface_available():
+                return "insightface", detect_faces_insightface
+        except Exception as exc:
+            logger.warning("InsightFace failed to load, falling back: %s", exc)
+        if preferred == "insightface":
+            return None, None
     if preferred in {"auto", "dlib", "face-recognition"}:
         backend = _load_dlib_backend()
         if backend is not None:
@@ -887,7 +921,11 @@ def scan_people(config: PeopleScanConfig, progress_callback: Callable[[int, int]
             continue
 
         try:
-            if config.use_fast_detector and selected_name == "dlib":
+            if selected_name == "insightface":
+                # insightface returns list[DetectedFace] directly; convert to (box, encoding) pairs
+                detected = backend(path)
+                faces = [(d.box, d.encoding) for d in detected]
+            elif config.use_fast_detector and selected_name == "dlib":
                 faces = _detect_faces_with_yunet_dlib(path, backend)
             elif selected_name == "dlib":
                 faces = _detect_faces_with_dlib(path, backend)
@@ -941,7 +979,10 @@ def _process_batch(batch: list[Path], config: PeopleScanConfig, catalog: PeopleC
     processed = 0
     for path in batch:
         try:
-            if config.use_fast_detector and selected_name == "dlib":
+            if selected_name == "insightface":
+                detected = backend(path)
+                faces = [(d.box, d.encoding) for d in detected]
+            elif config.use_fast_detector and selected_name == "dlib":
                 faces = _detect_faces_with_yunet_dlib(path, backend)
             elif selected_name == "dlib":
                 faces = _detect_faces_with_dlib(path, backend)
