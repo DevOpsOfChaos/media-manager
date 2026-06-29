@@ -74,6 +74,33 @@ class MediaCache:
                 value TEXT NOT NULL
             );
         """)
+        conn = self._conn()
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(media_files)")}
+        if "phash" not in existing:
+            conn.execute("ALTER TABLE media_files ADD COLUMN phash TEXT")
+        if "thumb_path" not in existing:
+            conn.execute("ALTER TABLE media_files ADD COLUMN thumb_path TEXT")
+        conn.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_mf_phash ON media_files(phash) WHERE phash IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS trips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                start_date TEXT,
+                end_date TEXT,
+                cover_path TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS trip_photos (
+                trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+                photo_path TEXT NOT NULL,
+                PRIMARY KEY (trip_id, photo_path)
+            );
+            CREATE INDEX IF NOT EXISTS idx_tp_trip ON trip_photos(trip_id);
+        """)
+        conn.commit()
 
     # ── sync: compare filesystem with cache ──
 
@@ -375,6 +402,84 @@ class MediaCache:
             (exif_json, os.path.normcase(file_path)),
         )
         conn.commit()
+
+    # ── phash + thumbnail ──
+
+    def set_phash(self, path: str, phash: str) -> None:
+        conn = self._conn()
+        # ponytail: stub insert so set_phash works even before a sync populates the row
+        conn.execute(
+            "INSERT OR IGNORE INTO media_files(path, source_root, relative_path, extension, size_bytes, mtime, kind, last_seen) VALUES(?,?,?,?,?,?,?,datetime('now'))",
+            (path, "", "", "", 0, 0.0, "other"),
+        )
+        conn.execute("UPDATE media_files SET phash=? WHERE path=?", (phash, path))
+        conn.commit()
+
+    def get_phash(self, path: str) -> str | None:
+        row = self._conn().execute(
+            "SELECT phash FROM media_files WHERE path=?", (path,)
+        ).fetchone()
+        return row["phash"] if row else None
+
+    def set_thumb(self, path: str, thumb_path: str) -> None:
+        conn = self._conn()
+        conn.execute(
+            "INSERT OR IGNORE INTO media_files(path, source_root, relative_path, extension, size_bytes, mtime, kind, last_seen) VALUES(?,?,?,?,?,?,?,datetime('now'))",
+            (path, "", "", "", 0, 0.0, "other"),
+        )
+        conn.execute("UPDATE media_files SET thumb_path=? WHERE path=?", (thumb_path, path))
+        conn.commit()
+
+    def get_thumb(self, path: str) -> str | None:
+        row = self._conn().execute(
+            "SELECT thumb_path FROM media_files WHERE path=?", (path,)
+        ).fetchone()
+        return row["thumb_path"] if row else None
+
+    # ── trips ──
+
+    def create_trip(self, name: str, start_date: str | None, end_date: str | None, cover_path: str | None) -> int:
+        cur = self._conn().execute(
+            "INSERT INTO trips(name, start_date, end_date, cover_path) VALUES(?,?,?,?)",
+            (name, start_date, end_date, cover_path),
+        )
+        self._conn().commit()
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def list_trips(self) -> list[dict]:
+        rows = self._conn().execute(
+            "SELECT id, name, start_date, end_date, cover_path, created_at, updated_at FROM trips ORDER BY start_date DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_trip(self, trip_id: int, **kwargs: object) -> None:
+        allowed = {"name", "start_date", "end_date", "cover_path"}
+        updates = {k: v for k, v in kwargs.items() if k in allowed}
+        if not updates:
+            return
+        sets = ", ".join(f"{k}=?" for k in updates)
+        vals = list(updates.values()) + [trip_id]
+        self._conn().execute(
+            f"UPDATE trips SET {sets}, updated_at=datetime('now') WHERE id=?", vals
+        )
+        self._conn().commit()
+
+    def delete_trip(self, trip_id: int) -> None:
+        self._conn().execute("DELETE FROM trips WHERE id=?", (trip_id,))
+        self._conn().commit()
+
+    def add_photo_to_trip(self, trip_id: int, photo_path: str) -> None:
+        self._conn().execute(
+            "INSERT OR IGNORE INTO trip_photos(trip_id, photo_path) VALUES(?,?)",
+            (trip_id, photo_path),
+        )
+        self._conn().commit()
+
+    def get_trip_photos(self, trip_id: int) -> list[str]:
+        rows = self._conn().execute(
+            "SELECT photo_path FROM trip_photos WHERE trip_id=?", (trip_id,)
+        ).fetchall()
+        return [r["photo_path"] for r in rows]
 
     def close(self) -> None:
         if hasattr(self._local, "conn") and self._local.conn:
