@@ -138,6 +138,8 @@ pub fn run() {
             // Magic Bytes
             media_commands::magic_detect,
             media_commands::magic_scan_media,
+            // Generic bridge dispatcher
+            media_commands::run_bridge,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

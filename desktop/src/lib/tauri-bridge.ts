@@ -975,6 +975,57 @@ export async function smartAlbumsSuggest(options: {
   return invoke("smart_albums_suggest", { options })
 }
 
+// ── Trip Catalog ──
+
+export interface TripCatalogEntry {
+  id: number
+  name: string
+  start_date: string | null
+  end_date: string | null
+  cover_path: string | null
+  created_at: string
+  photo_count?: number
+}
+
+export interface TripSuggestion {
+  name: string
+  start_date: string
+  end_date: string
+  photos: string[]
+}
+
+function tripBridge(action: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  return invoke("run_bridge", { bridge: "media-manager-trip-catalog", action, payload })
+}
+
+export async function tripCatalogList(): Promise<TripCatalogEntry[]> {
+  const r = await tripBridge("list") as { trips: TripCatalogEntry[] }
+  return r.trips
+}
+
+export async function tripCatalogCreate(data: Pick<TripCatalogEntry, "name" | "start_date" | "end_date" | "cover_path">): Promise<number> {
+  const r = await tripBridge("create", data as Record<string, unknown>) as { trip_id: number }
+  return r.trip_id
+}
+
+export async function tripCatalogUpdate(id: number, data: Partial<Pick<TripCatalogEntry, "name" | "start_date" | "end_date" | "cover_path">>): Promise<void> {
+  await tripBridge("update", { trip_id: id, ...data })
+}
+
+export async function tripCatalogDelete(id: number): Promise<void> {
+  await tripBridge("delete", { trip_id: id })
+}
+
+export async function tripCatalogPhotos(tripId: number): Promise<string[]> {
+  const r = await tripBridge("photos", { trip_id: tripId }) as { photos: string[] }
+  return r.photos
+}
+
+export async function tripCatalogSuggest(paths: string[]): Promise<TripSuggestion[]> {
+  const r = await tripBridge("suggest", { paths }) as { suggestions: TripSuggestion[] }
+  return r.suggestions
+}
+
 // ── Thumbnails ──
 
 /** Return a base64 data-URL thumbnail for a media file, or null on failure. */
