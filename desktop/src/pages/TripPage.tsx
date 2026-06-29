@@ -30,6 +30,7 @@ import { ErrorBanner } from "@/components/shared/ErrorBanner"
 import { userFriendlyError, type FriendlyError } from "@/lib/error-utils"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
 import { loadFavorite, saveFavorite, hasFavorite } from "@/lib/favorites-store"
+import { toast } from "@/lib/toast"
 import {
   Plus,
   FolderOpen,
@@ -196,7 +197,11 @@ function CatalogTripDetail({
   const saveRename = async () => {
     const trimmed = nameValue.trim()
     if (!trimmed || trimmed === trip.name) { setEditing(false); return }
-    await tripCatalogUpdate(trip.id, { name: trimmed }).catch(() => undefined)
+    try {
+      await tripCatalogUpdate(trip.id, { name: trimmed })
+    } catch (e) {
+      toast("error", String(e).split("\n")[0].slice(0, 200))
+    }
     onRenamed(trimmed)
     setEditing(false)
   }
@@ -359,7 +364,12 @@ export default function TripPage() {
   const handleCreateCatalogTrip = async () => {
     const trimmed = newTripName.trim()
     if (!trimmed) return
-    await tripCatalogCreate({ name: trimmed, start_date: null, end_date: null, cover_path: null }).catch(() => undefined)
+    try {
+      await tripCatalogCreate({ name: trimmed, start_date: null, end_date: null, cover_path: null })
+    } catch (e) {
+      setError({ message: String(e).split("\n")[0].slice(0, 200), suggestion: null })
+      return
+    }
     setNewTripName("")
     setShowNewForm(false)
     void loadCatalog()
