@@ -974,3 +974,20 @@ export async function smartAlbumsSuggest(options: {
 }): Promise<SmartAlbumsResult> {
   return invoke("smart_albums_suggest", { options })
 }
+
+// ── Thumbnails ──
+
+/** Return a base64 data-URL thumbnail for a media file, or null on failure. */
+export async function getThumbnail(path: string): Promise<string | null> {
+  // ponytail: stub — real thumbnail generation wired in a later task
+  try {
+    const result = await invoke<{ thumb?: string }>("run_bridge", {
+      bridge: "media-manager-file-ops",
+      action: "thumbnail",
+      payload: { path, size: 240 },
+    })
+    return result.thumb ?? null
+  } catch {
+    return null
+  }
+}
