@@ -77,11 +77,7 @@ function App() {
   }, [settingsLoaded, settings?.show_onboarding, location.pathname])
 
   useEffect(() => {
-    const hasLaunched = localStorage.getItem("has_launched_before")
-    if (!hasLaunched) {
-      setIsFirstLaunch(true)
-      localStorage.setItem("has_launched_before", "true")
-    }
+    localStorage.setItem("has_launched_before", "true")
   }, [])
 
   useEffect(() => {

@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::Emitter;
@@ -117,8 +119,8 @@ impl PythonBridge {
             args.push(sp.clone());
         }
 
-        let mut child = Command::new(&self.executable)
-            .args(&args)
+        let mut cmd = Command::new(&self.executable);
+        cmd.args(&args)
             .current_dir(&self.project_root)
             .env_clear()
             .envs(&env_vars)
@@ -128,17 +130,18 @@ impl PythonBridge {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "Failed to spawn Python ({}): {e}\n\
-                     Project root: {}\n\
-                     Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
-                    self.executable,
-                    self.project_root.display(),
-                )
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Failed to spawn Python ({}): {e}\n\
+                 Project root: {}\n\
+                 Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
+                self.executable,
+                self.project_root.display(),
+            )
+        })?;
 
         if let Some(input) = stdin_json {
             if let Some(mut stdin) = child.stdin.take() {
@@ -230,8 +233,8 @@ impl PythonBridge {
         let max_retries = 2;
         let mut last_error = String::new();
         for attempt in 0..=max_retries {
-            let mut child = Command::new(&self.executable)
-                .args(&args)
+            let mut cmd = Command::new(&self.executable);
+            cmd.args(&args)
                 .current_dir(&self.project_root)
                 .env_clear()
                 .envs(&env_vars)
@@ -241,17 +244,18 @@ impl PythonBridge {
                     Stdio::null()
                 })
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| {
-                    format!(
-                        "Failed to spawn Python ({}): {e}\n\
-                         Project root: {}\n\
-                         Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
-                        self.executable,
-                        self.project_root.display(),
-                    )
-                })?;
+                .stderr(Stdio::piped());
+            #[cfg(windows)]
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            let mut child = cmd.spawn().map_err(|e| {
+                format!(
+                    "Failed to spawn Python ({}): {e}\n\
+                     Project root: {}\n\
+                     Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
+                    self.executable,
+                    self.project_root.display(),
+                )
+            })?;
 
             if let Some(input) = stdin_json {
                 if let Some(mut stdin) = child.stdin.take() {
@@ -378,8 +382,8 @@ impl PythonBridge {
             args.push(sp.clone());
         }
 
-        let mut child = Command::new(&self.executable)
-            .args(&args)
+        let mut cmd = Command::new(&self.executable);
+        cmd.args(&args)
             .current_dir(&self.project_root)
             .env_clear()
             .envs(&env_vars)
@@ -389,17 +393,18 @@ impl PythonBridge {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "Failed to spawn Python ({}): {e}\n\
-                     Project root: {}\n\
-                     Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
-                    self.executable,
-                    self.project_root.display(),
-                )
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Failed to spawn Python ({}): {e}\n\
+                 Project root: {}\n\
+                 Hint: Set MEDIA_MANAGER_PYTHON to the correct python executable.",
+                self.executable,
+                self.project_root.display(),
+            )
+        })?;
 
         if let Some(input) = stdin_json {
             if let Some(mut stdin) = child.stdin.take() {
@@ -540,13 +545,11 @@ fn find_python(project_root: &Path) -> Result<String, String> {
 
     // 5. Fall back to PATH
     for candidate in &["python", "python3"] {
-        if Command::new(candidate)
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok()
-        {
+        let mut cmd = Command::new(candidate);
+        cmd.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if cmd.status().is_ok() {
             return Ok(candidate.to_string());
         }
     }

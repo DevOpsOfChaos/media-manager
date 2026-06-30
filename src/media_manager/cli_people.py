@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("--no-gpu", action="store_false", dest="gpu", help="Force CPU only.")
 
     backend_parser = subparsers.add_parser("backend", help="Check local people backend availability and capabilities.")
-    backend_parser.add_argument("--backend", choices=BACKEND_CHOICES, default=DEFAULT_BACKEND, help="Backend to inspect. Default: auto.")
+    backend_parser.add_argument("--backend", choices=BACKEND_CHOICES, default="auto", help="Backend to inspect. Default: auto.")
     backend_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
 
     init_parser = subparsers.add_parser("catalog-init", help="Create an empty local people catalog JSON file.")

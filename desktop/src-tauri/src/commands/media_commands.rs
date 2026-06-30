@@ -319,10 +319,11 @@ pub async fn trip_apply(app: tauri::AppHandle, options: Value) -> Result<Value, 
 /// Generic bridge dispatcher: maps `bridge` name to a Python module and calls it.
 /// Used by frontend trip-catalog (and any future bridge) without needing a new Rust command per bridge.
 #[tauri::command]
-pub async fn run_bridge(bridge: String, action: String, payload: Value) -> Result<Value, String> {
+pub async fn run_bridge(bridge_name: String, action: String, payload: Value) -> Result<Value, String> {
     // ponytail: allowlist keeps untrusted callers from invoking arbitrary Python modules
-    let module = match bridge.as_str() {
+    let module = match bridge_name.as_str() {
         "media-manager-trip-catalog" => "bridge_trip_catalog",
+        "media-manager-file-ops" => "bridge_file_ops",
         other => return Err(format!("Unknown bridge: {other}")),
     };
     let json = serde_json::to_string(&payload)

@@ -995,7 +995,7 @@ export interface TripSuggestion {
 }
 
 function tripBridge(action: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  return invoke("run_bridge", { bridge: "media-manager-trip-catalog", action, payload })
+  return invoke("run_bridge", { bridgeName: "media-manager-trip-catalog", action, payload })
 }
 
 export async function tripCatalogList(): Promise<TripCatalogEntry[]> {
@@ -1033,7 +1033,7 @@ export async function getThumbnail(path: string): Promise<string | null> {
   // ponytail: stub — real thumbnail generation wired in a later task
   try {
     const result = await invoke<{ thumb?: string }>("run_bridge", {
-      bridge: "media-manager-file-ops",
+      bridgeName: "media-manager-file-ops",
       action: "thumbnail",
       payload: { path, size: 240 },
     })

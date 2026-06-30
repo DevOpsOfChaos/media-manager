@@ -1,11 +1,7 @@
 from __future__ import annotations
 
 import importlib
-import sys
 from unittest.mock import MagicMock, patch
-from pathlib import Path
-
-import pytest
 
 
 def test_insightface_available_false_when_not_installed():
