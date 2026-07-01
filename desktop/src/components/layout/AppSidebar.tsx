@@ -86,7 +86,7 @@ export function AppSidebar() {
                   isActive={active}
                   onClick={() => navigate(path)}
                   tooltip={t(en, de)}
-                  className="rounded-lg"
+                  className={`rounded-lg border-l-2 ${active ? "border-primary bg-primary/10 text-primary font-medium" : "border-transparent"}`}
                 >
                   <Icon className="size-4" />
                   <span>{t(en, de)}</span>

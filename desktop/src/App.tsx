@@ -16,7 +16,7 @@ const CommandPalette = lazy(() => import("@/components/shared/CommandPalette").t
 import { NotificationSystem } from "@/components/shared/NotificationSystem"
 import { ToastContainer } from "@/components/shared/ToastContainer"
 import { KeyboardShortcuts } from "@/components/shared/KeyboardShortcuts"
-import { isTauriAppAvailable, runtimeDiagnostics, type RuntimeDiagnostics } from "@/lib/tauri-bridge"
+import { isTauriAppAvailable, runtimeDiagnostics, libraryStats, type RuntimeDiagnostics } from "@/lib/tauri-bridge"
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -56,6 +56,7 @@ function App() {
   const [isTouchDevice, setIsTouchDevice] = useState(false)
   const [bridgeStatus, setBridgeStatus] = useState<"ok" | "warning" | "error" | "checking">("checking")
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
+  const [fileCount, setFileCount] = useState<number | null>(null)
 
   useEffect(() => {
     loadSettings()
@@ -92,6 +93,15 @@ function App() {
         setBridgeStatus(diagnostics.python_reachable ? "ok" : "error")
       })
       .catch(() => setBridgeStatus("error"))
+  }, [])
+
+  useEffect(() => {
+    if (!isTauriAppAvailable()) return
+    const src = localStorage.getItem("default_source_dir")
+    if (!src) return
+    libraryStats({ source_dir: src, sample_limit: 1 })
+      .then(stats => setFileCount(stats.total_files))
+      .catch(() => {})
   }, [])
 
   useEffect(() => { setIsTouchDevice("ontouchstart" in window) }, [])
@@ -169,6 +179,7 @@ function App() {
                 pythonVersion={diagnostics?.python_version}
                 backend={settings.face_recognition_backend}
                 dryRun={dryRun}
+                fileCount={fileCount}
               />
             </ErrorBoundary>
           </SidebarInset>
@@ -195,11 +206,13 @@ function StatusBar({
   pythonVersion,
   backend,
   dryRun,
+  fileCount,
 }: {
   bridgeStatus: "ok" | "warning" | "error" | "checking"
   pythonVersion?: string
   backend?: string
   dryRun: boolean
+  fileCount?: number | null
 }) {
   const t = useT()
   const status =
@@ -215,6 +228,7 @@ function StatusBar({
       </span>
       <span>{t("Backend", "Backend")}: {backend ?? "opencv"}</span>
       <span>Python: {pythonVersion ?? "n/a"}</span>
+      {fileCount != null && <span>{fileCount.toLocaleString()} {t("files", "Dateien")}</span>}
       {dryRun && <span className="text-status-warning">{t("Dry-run", "Dry-run")}</span>}
     </div>
   )
