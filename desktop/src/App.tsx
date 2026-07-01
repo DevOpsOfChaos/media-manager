@@ -16,7 +16,7 @@ const CommandPalette = lazy(() => import("@/components/shared/CommandPalette").t
 import { NotificationSystem } from "@/components/shared/NotificationSystem"
 import { ToastContainer } from "@/components/shared/ToastContainer"
 import { KeyboardShortcuts } from "@/components/shared/KeyboardShortcuts"
-import { isTauriAppAvailable, runtimeDiagnostics } from "@/lib/tauri-bridge"
+import { isTauriAppAvailable, runtimeDiagnostics, type RuntimeDiagnostics } from "@/lib/tauri-bridge"
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -55,6 +55,7 @@ function App() {
   const [isFirstLaunch, setIsFirstLaunch] = useState(false)
   const [isTouchDevice, setIsTouchDevice] = useState(false)
   const [bridgeStatus, setBridgeStatus] = useState<"ok" | "warning" | "error" | "checking">("checking")
+  const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
 
   useEffect(() => {
     loadSettings()
@@ -86,7 +87,10 @@ function App() {
       return
     }
     runtimeDiagnostics()
-      .then((diagnostics) => setBridgeStatus(diagnostics.python_reachable ? "ok" : "error"))
+      .then((diagnostics) => {
+        setDiagnostics(diagnostics)
+        setBridgeStatus(diagnostics.python_reachable ? "ok" : "error")
+      })
       .catch(() => setBridgeStatus("error"))
   }, [])
 
@@ -155,11 +159,17 @@ function App() {
                     : t("Python engine not reachable. Some features unavailable.", "Python-Engine nicht erreichbar. Einige Funktionen sind nicht verfügbar.")}
                 </div>
               )}
-              <div key={location.pathname} className="page-enter" id="main-content">
+              <div key={location.pathname} className="page-enter flex min-h-0 flex-1 flex-col overflow-hidden" id="main-content">
                 <AppErrorBoundary>
                   <Outlet />
                 </AppErrorBoundary>
               </div>
+              <StatusBar
+                bridgeStatus={bridgeStatus}
+                pythonVersion={diagnostics?.python_version}
+                backend={settings.face_recognition_backend}
+                dryRun={dryRun}
+              />
             </ErrorBoundary>
           </SidebarInset>
         </SidebarProvider>
@@ -177,6 +187,36 @@ function App() {
         <OnboardingTour onClose={() => setShowOnboardingTour(false)} />
       )}
     </ProgressProvider>
+  )
+}
+
+function StatusBar({
+  bridgeStatus,
+  pythonVersion,
+  backend,
+  dryRun,
+}: {
+  bridgeStatus: "ok" | "warning" | "error" | "checking"
+  pythonVersion?: string
+  backend?: string
+  dryRun: boolean
+}) {
+  const t = useT()
+  const status =
+    bridgeStatus === "ok" ? t("Ready", "Bereit")
+    : bridgeStatus === "checking" ? t("Checking", "Prüfe")
+    : bridgeStatus === "warning" ? t("Browser preview", "Browser-Vorschau")
+    : t("Engine offline", "Engine offline")
+  return (
+    <div className="fixed bottom-0 left-0 right-0 z-20 flex h-6 items-center gap-4 border-t border-border bg-background px-3 text-[11px] text-muted-foreground md:left-[var(--sidebar-width)]">
+      <span className="flex items-center gap-1.5">
+        <span className={`h-1.5 w-1.5 rounded-full ${bridgeStatus === "ok" ? "bg-status-success" : bridgeStatus === "error" ? "bg-status-error" : "bg-status-warning"}`} />
+        {status}
+      </span>
+      <span>{t("Backend", "Backend")}: {backend ?? "opencv"}</span>
+      <span>Python: {pythonVersion ?? "n/a"}</span>
+      {dryRun && <span className="text-status-warning">{t("Dry-run", "Dry-run")}</span>}
+    </div>
   )
 }
 

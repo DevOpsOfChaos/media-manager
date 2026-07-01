@@ -144,6 +144,14 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             }
           />
           <Route
+            path="people/timeline"
+            element={
+              <Suspense fallback={<PageFallback />}>
+                <FaceTimelinePage />
+              </Suspense>
+            }
+          />
+          <Route
             path="face-timeline"
             element={
               <Suspense fallback={<PageFallback />}>

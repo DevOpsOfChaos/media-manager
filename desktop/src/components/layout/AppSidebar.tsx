@@ -1,41 +1,69 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
+import { useSettingsStore } from "@/stores/settings-store"
+import type { Theme } from "@/types"
 import {
   Sidebar, SidebarContent, SidebarHeader, SidebarMenu,
   SidebarMenuButton, SidebarMenuItem, SidebarFooter,
 } from "@/components/ui/sidebar"
-import { Image, Users, Plane, FolderOpen, ScanSearch, Pencil, Settings, Sun, Moon, Monitor } from "lucide-react"
+import { Clock, Image, Users, Plane, FolderOpen, ScanSearch, Pencil, Settings, Sun, Moon, Monitor } from "lucide-react"
 import { DryRunToggle } from "@/components/shared/DryRunToggle"
 
 const NAV = [
   { path: "/library",    Icon: Image,       en: "Library",    de: "Bibliothek"   },
   { path: "/people",     Icon: Users,       en: "People",     de: "Personen"     },
+  { path: "/people/timeline", Icon: Clock,   en: "Face Timeline", de: "Gesichter-Timeline" },
   { path: "/trip",       Icon: Plane,       en: "Trips",      de: "Trips"        },
   { path: "/organize",   Icon: FolderOpen,  en: "Organize",   de: "Organisieren" },
   { path: "/duplicates", Icon: ScanSearch,  en: "Duplicates", de: "Duplikate"    },
   { path: "/rename",     Icon: Pencil,      en: "Rename",     de: "Umbenennen"   },
 ]
 
+type UiTheme = "light" | "dark" | "system"
+
+function toUiTheme(theme: Theme | UiTheme): UiTheme {
+  if (theme === "modern-dark") return "dark"
+  if (theme === "modern-light") return "light"
+  return theme
+}
+
+function toSettingsTheme(theme: UiTheme): Theme {
+  if (theme === "dark") return "modern-dark"
+  if (theme === "light") return "modern-light"
+  return "system"
+}
+
 export function AppSidebar() {
   const location = useLocation()
   const navigate = useNavigate()
   const t = useT()
+  const { settings, updateSettings } = useSettingsStore()
 
-  const [currentTheme, setCurrentTheme] = useState<"light" | "dark" | "system">(() =>
-    (localStorage.getItem("theme") as "light" | "dark" | "system") || "system"
-  )
   const [dryRun, setDryRun] = useState(() => localStorage.getItem("dry_run") === "true")
+  const currentTheme = toUiTheme(settings.theme)
 
-  const setTheme = (theme: "light" | "dark" | "system") => {
-    setCurrentTheme(theme)
-    localStorage.setItem("theme", theme)
+  const applyTheme = (theme: UiTheme) => {
     const root = document.documentElement
     if (theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
       root.classList.add("dark")
     } else {
       root.classList.remove("dark")
     }
+  }
+
+  useEffect(() => {
+    applyTheme(currentTheme)
+    if (currentTheme !== "system") return
+    const media = window.matchMedia("(prefers-color-scheme: dark)")
+    const onChange = () => applyTheme("system")
+    media.addEventListener("change", onChange)
+    return () => media.removeEventListener("change", onChange)
+  }, [currentTheme])
+
+  const setTheme = (theme: "light" | "dark" | "system") => {
+    localStorage.setItem("theme", theme)
+    updateSettings({ theme: toSettingsTheme(theme) })
   }
 
   return (
@@ -49,8 +77,8 @@ export function AppSidebar() {
       <SidebarContent>
         <SidebarMenu>
           {NAV.map(({ path, Icon, en, de }) => {
-            const active = path === "/library"
-              ? location.pathname === "/library"
+            const active = path === "/library" || path === "/people"
+              ? location.pathname === path
               : location.pathname.startsWith(path)
             return (
               <SidebarMenuItem key={path}>
