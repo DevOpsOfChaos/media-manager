@@ -13,6 +13,18 @@ import { historyList, undoApply, type HistoryListPayload, type HistoryRunEntry }
 import { EmptyState } from "@/components/shared/EmptyState"
 import { Clock, SearchX, RotateCcw, List, GitBranch, ChevronRight } from "lucide-react"
 
+function groupRunsByDay(runs: HistoryRunEntry[]): { day: string; runs: HistoryRunEntry[] }[] {
+  const map = new Map<string, HistoryRunEntry[]>()
+  for (const run of runs) {
+    const day = run.created_at_utc ? run.created_at_utc.slice(0, 10) : "unknown"
+    if (!map.has(day)) map.set(day, [])
+    map.get(day)!.push(run)
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([day, dayRuns]) => ({ day, runs: dayRuns }))
+}
+
 export default function HistoryPage() {
   const t = useT()
   const navigate = useNavigate()
@@ -163,20 +175,27 @@ export default function HistoryPage() {
           {viewMode === "timeline" && (
             <div className="relative pl-7">
               <div className="absolute left-3.5 top-2 bottom-2 w-px bg-border" />
-              {filteredRuns.map((run) => (
-                <div key={run.run_id} className="relative mb-5">
-                  <div className={`absolute -left-7 top-1.5 h-3 w-3 rounded-full border-2 border-background ${run.valid ? run.mode === "apply" ? "bg-status-success" : "bg-status-info" : "bg-destructive"}`} />
-                  <button
-                    onClick={() => navigate(`/history/${run.run_id}`)}
-                    className="w-full text-left rounded-lg border border-border bg-card px-3.5 py-2.5 hover:border-primary/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-medium">{run.command || t("Unknown", "Unbekannt")}</span>
-                      <ModeBadge mode={run.mode} />
-                      {run.action_count > 0 && <span className="text-xs text-muted-foreground">{run.action_count} {t("actions", "Aktionen")}</span>}
-                      <span className="text-xs text-muted-foreground ml-auto">{run.created_at_utc ? new Date(run.created_at_utc).toLocaleDateString() : "—"}</span>
+              {groupRunsByDay(filteredRuns).map(({ day, runs }) => (
+                <div key={day} className="mb-5">
+                  <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 -ml-7 pl-0">
+                    {day === "unknown" ? t("Unknown date", "Unbekanntes Datum") : new Date(day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                  </p>
+                  {runs.map((run) => (
+                    <div key={run.run_id} className="relative mb-3">
+                      <div className={`absolute -left-7 top-1.5 h-3 w-3 rounded-full border-2 border-background ${run.valid ? run.mode === "apply" ? "bg-status-success" : "bg-status-info" : "bg-destructive"}`} />
+                      <button
+                        onClick={() => navigate(`/history/${run.run_id}`)}
+                        className="w-full text-left rounded-lg border border-border bg-card px-3.5 py-2.5 hover:border-primary/30 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium">{run.command || t("Unknown", "Unbekannt")}</span>
+                          <ModeBadge mode={run.mode} />
+                          {run.action_count > 0 && <span className="text-xs text-muted-foreground">{run.action_count} {t("actions", "Aktionen")}</span>}
+                          <span className="text-xs text-muted-foreground ml-auto">{run.created_at_utc ? new Date(run.created_at_utc).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "—"}</span>
+                        </div>
+                      </button>
                     </div>
-                  </button>
+                  ))}
                 </div>
               ))}
             </div>
