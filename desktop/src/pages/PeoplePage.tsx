@@ -270,7 +270,7 @@ export default function PeoplePage() {
           </div>
           <Button onClick={loadCatalog} size="sm" variant="outline" className="h-8 text-xs" disabled={!catalogPath || _loading}>{t("Refresh", "Aktualisieren")}</Button>
           {unknownFaces.length > 0 && (
-            <Button size="sm" variant="secondary" className="h-8 text-xs gap-1.5" onClick={() => setShowFaceSwiper(true)}>
+            <Button size="sm" className="h-8 text-xs gap-1.5 bg-[#20183a] border border-[#3a2860] text-[#a080f0] hover:bg-[#20183a]/80" onClick={() => setShowFaceSwiper(true)}>
               <Zap className="h-3.5 w-3.5" /> {t("Quick Review", "Schnellprüfung")} ({unknownFaces.length})
             </Button>
           )}
@@ -345,10 +345,10 @@ export default function PeoplePage() {
                 {/* Named people */}
                 {namedPeople.length > 0 && (
                   <section>
-                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-4">
+                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2.5">
                       {t("Named", "Benannt")} · {namedPeople.length}
                     </p>
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(108px,1fr))] gap-x-3 gap-y-5">
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(108px,1fr))] gap-x-2.5 gap-y-3.5">
                       {namedPeople.map(p => <PersonCard key={p.person_id} person={p} />)}
                     </div>
                   </section>
@@ -356,10 +356,10 @@ export default function PeoplePage() {
                 {/* Unnamed */}
                 {unnamedPeople.length > 0 && (
                   <section>
-                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-4">
+                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2.5">
                       {t("Unnamed", "Unbenannt")} · {unnamedPeople.length}
                     </p>
-                    <div className="flex flex-wrap gap-4">
+                    <div className="flex flex-wrap gap-2.5">
                       {unnamedPeople.map(p => <PersonCard key={p.person_id} person={p} />)}
                     </div>
                   </section>
