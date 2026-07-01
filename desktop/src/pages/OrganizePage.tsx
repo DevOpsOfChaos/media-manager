@@ -243,7 +243,7 @@ export default function OrganizePage() {
                   <button
                     key={p.id}
                     onClick={() => { setPattern(p.pattern); setCustomPattern(false) }}
-                    className={`text-left p-3 rounded-xl border-2 transition-all flex flex-col gap-1.5 ${
+                    className={`text-left p-3 rounded-xl border transition-all flex flex-col gap-1.5 ${
                       pattern === p.pattern && !customPattern
                         ? "border-primary bg-primary/8 ring-1 ring-primary/20"
                         : "border-border hover:border-primary/30"
@@ -259,7 +259,7 @@ export default function OrganizePage() {
               {/* Custom pattern */}
               <button
                 onClick={() => setCustomPattern(!customPattern)}
-                className={`w-full mt-2.5 text-left p-3 rounded-xl border-2 transition-all ${customPattern ? "border-primary bg-primary/8" : "border-border hover:border-primary/30"}`}
+                className={`w-full mt-2.5 text-left p-3 rounded-xl border transition-all ${customPattern ? "border-primary bg-primary/8" : "border-border hover:border-primary/30"}`}
               >
                 <span className="text-sm font-medium">{t("Custom pattern", "Eigenes Muster")}</span>
                 {customPattern && (
@@ -358,20 +358,20 @@ export default function OrganizePage() {
             <>
               <h2 className="text-lg font-semibold mb-4">{t("Ready to execute", "Bereit zur Ausführung")}</h2>
               <div className="grid grid-cols-4 gap-2.5 mb-5">
-                <div className="rounded-xl border border-border bg-card p-3 text-center">
-                  <p className="text-2xl font-bold text-status-success">{preview.planned_count}</p>
+                <div className="rounded-[10px] border border-border bg-card p-3 text-center">
+                  <p className="text-xl font-bold text-status-success">{preview.planned_count}</p>
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Planned", "Geplant")}</p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-3 text-center">
-                  <p className="text-2xl font-bold text-status-warning">{preview.skipped_count}</p>
+                <div className="rounded-[10px] border border-border bg-card p-3 text-center">
+                  <p className="text-xl font-bold text-status-warning">{preview.skipped_count}</p>
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Skipped", "Übersprungen")}</p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-3 text-center">
-                  <p className="text-2xl font-bold text-destructive">{preview.conflict_count}</p>
+                <div className="rounded-[10px] border border-border bg-card p-3 text-center">
+                  <p className="text-xl font-bold text-destructive">{preview.conflict_count}</p>
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Conflicts", "Konflikte")}</p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-3 text-center">
-                  <p className="text-2xl font-bold text-foreground">{((preview.scan_summary?.total_size_bytes || 0) / 1e9).toFixed(1)} GB</p>
+                <div className="rounded-[10px] border border-border bg-card p-3 text-center">
+                  <p className="text-xl font-bold text-foreground">{((preview.scan_summary?.total_size_bytes || 0) / 1e9).toFixed(1)} GB</p>
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Size", "Größe")}</p>
                 </div>
               </div>
