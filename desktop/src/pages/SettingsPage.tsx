@@ -153,23 +153,25 @@ export default function SettingsPage() {
       <main className="flex flex-1 overflow-hidden">
 
         {/* Category sidebar */}
-        <nav className="w-44 shrink-0 border-r border-border overflow-y-auto py-2 px-1.5 flex flex-col gap-0.5">
-          {CATEGORIES.map(cat => {
-            const Icon = cat.icon
-            const isActive = activeCategory === cat.id
-            return (
-              <button
-                key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`flex items-center gap-2.5 w-full px-3 py-2 rounded-lg text-sm text-left transition-colors ${
-                  isActive ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                {t(cat.label[0], cat.label[1])}
-              </button>
-            )
-          })}
+        <nav className="w-44 shrink-0 border-r border-border overflow-y-auto py-2 px-1.5 flex flex-col">
+          <div className="flex flex-col gap-px">
+            {CATEGORIES.map(cat => {
+              const Icon = cat.icon
+              const isActive = activeCategory === cat.id
+              return (
+                <button
+                  key={cat.id}
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`flex items-center gap-2.5 w-full px-3 py-1.5 rounded-lg text-sm text-left transition-colors ${
+                    isActive ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  {t(cat.label[0], cat.label[1])}
+                </button>
+              )
+            })}
+          </div>
 
           {dirty && (
             <div className="mt-auto px-2 py-2">
@@ -321,7 +323,7 @@ export default function SettingsPage() {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-sm font-medium">{t("Tolerance", "Toleranz")}</label>
-                    <span className="text-sm font-bold text-primary font-mono">{settings.face_recognition_tolerance.toFixed(2)}</span>
+                    <span className="text-sm font-semibold text-primary font-mono">{settings.face_recognition_tolerance.toFixed(2)}</span>
                   </div>
                   <input
                     type="range"
@@ -338,7 +340,9 @@ export default function SettingsPage() {
                   <p className="text-xs text-muted-foreground mt-1">{t("Lower = stricter matching · Higher = more matches (more false positives)", "Niedriger = strengerer Abgleich · Höher = mehr Treffer (mehr Falschpositive)")}</p>
                 </div>
 
-                <ToggleRow label={t("GPU Acceleration (CUDA)", "GPU-Beschleunigung (CUDA)")} description={t("Requires CUDA-compatible NVIDIA GPU", "Benötigt CUDA-kompatible NVIDIA-GPU")} checked={settings.face_recognition_gpu} onCheckedChange={v => updateSettings({ face_recognition_gpu: v })} />
+                <div className="rounded-md border border-border bg-background p-3">
+                  <ToggleRow label={t("GPU Acceleration (CUDA)", "GPU-Beschleunigung (CUDA)")} description={t("Requires CUDA-compatible NVIDIA GPU", "Benötigt CUDA-kompatible NVIDIA-GPU")} checked={settings.face_recognition_gpu} onCheckedChange={v => updateSettings({ face_recognition_gpu: v })} />
+                </div>
               </SectionCard>
             </div>
           )}
@@ -417,12 +421,12 @@ export default function SettingsPage() {
 
 function SectionCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-border">
+    <div className="rounded-[10px] border border-border bg-card overflow-hidden">
+      <div className="px-[17px] py-3.5 border-b border-border">
         <h2 className="text-sm font-semibold text-foreground">{title}</h2>
         {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
       </div>
-      <div className="px-5 py-4 flex flex-col gap-4">{children}</div>
+      <div className="px-[17px] py-4 flex flex-col gap-4">{children}</div>
     </div>
   )
 }
