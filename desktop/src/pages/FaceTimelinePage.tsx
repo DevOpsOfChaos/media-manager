@@ -39,20 +39,27 @@ type VRow =
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/** Group face crop paths by month.
- *  TODO: enrich with EXIF dates from bridge for accurate grouping — currently
- *  extracts "YYYY-MM" from path/filename as best-effort fallback. */
+/** Group face crop paths by month, preferring the bridge-provided capture
+ *  date (photo_dates[i]) and falling back to a "YYYY-MM" guess parsed from
+ *  the filename/path when the bridge has no date for that entry. */
 function buildMonthGroups(
   t: (en: string, de: string) => string,
   paths: string[],
+  dates?: string[],
 ): MonthGroup[] {
   const map = new Map<string, string[]>()
-  for (const p of paths) {
-    const m = p.match(/(\d{4})[_\-\/\\](\d{2})/)
-    const key = m ? `${m[1]}-${m[2]}` : "unknown"
+  paths.forEach((p, i) => {
+    const bridgeDate = dates?.[i]
+    let key: string
+    if (bridgeDate) {
+      key = bridgeDate.slice(0, 7)
+    } else {
+      const m = p.match(/(\d{4})[_\-\/\\](\d{2})/)
+      key = m ? `${m[1]}-${m[2]}` : "unknown"
+    }
     if (!map.has(key)) map.set(key, [])
     map.get(key)!.push(p)
-  }
+  })
   return [...map.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([key, ps]) => {
@@ -133,7 +140,7 @@ export default function FaceTimelinePage() {
 
   const numCols = cols(contentWidth - 44) // subtract px-5 (2×20px) + scrollbar
   const groups  = useMemo(
-    () => (selectedPerson ? buildMonthGroups(t, selectedPerson.source_paths) : []),
+    () => (selectedPerson ? buildMonthGroups(t, selectedPerson.source_paths, selectedPerson.photo_dates) : []),
     [selectedPerson, t],
   )
   const rows = useMemo(() => buildRows(groups, numCols), [groups, numCols])

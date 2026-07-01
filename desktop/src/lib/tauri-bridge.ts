@@ -219,6 +219,7 @@ export interface PersonEntry {
   name: string
   face_count: number
   source_paths: string[]
+  photo_dates?: string[]
   aliases: string[]
 }
 

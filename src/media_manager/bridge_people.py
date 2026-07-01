@@ -329,19 +329,21 @@ def cmd_catalog_list() -> int:
 
     try:
         from media_manager.core.people_recognition import load_people_catalog
-        catalog = load_people_catalog(catalog_path, load_embeddings=False)
+        catalog = load_people_catalog(catalog_path, load_embeddings=True)
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         logger.exception("Catalog list load failed: %s", catalog_path)
         return _fail(f"Catalog load failed: {exc}")
 
-    
     people_list = []
     for person_id, person in catalog.persons.items():
+        source_paths = [e.source_path for e in person.embeddings if e.source_path]
+        photo_dates = [e.created_at_utc for e in person.embeddings if e.source_path]
         people_list.append({
             "person_id": person_id,
             "name": person.name or person_id,
             "face_count": person.face_count,
-            "source_paths": [],
+            "source_paths": source_paths,
+            "photo_dates": photo_dates,
             "aliases": person.aliases,
         })
 

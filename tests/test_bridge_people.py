@@ -19,6 +19,32 @@ def test_catalog_list_valid(tmp_path: Path, monkeypatch) -> None:
     output = json.loads(fake_stdout.getvalue())
     assert output["person_count"] == 0
 
+def test_catalog_list_includes_source_paths(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MEDIA_MANAGER_HOME", str(tmp_path))
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({
+        "schema_version": 2,
+        "persons": [{
+            "person_id": "p1",
+            "name": "Alice",
+            "face_count": 1,
+            "embeddings": [{
+                "encoding": [0.1, 0.2],
+                "source_path": "/photos/2024-05-26_IMG_0001.jpg",
+                "created_at_utc": "2024-05-26T10:00:00Z",
+            }],
+        }],
+    }))
+    payload = {"catalog_path": str(catalog)}
+    fake_stdin = StringIO(json.dumps(payload))
+    fake_stdout = StringIO()
+    with mock.patch.object(sys, "stdin", fake_stdin), mock.patch.object(sys, "stdout", fake_stdout):
+        assert cmd_catalog_list() == 0
+    output = json.loads(fake_stdout.getvalue())
+    person = output["people"][0]
+    assert person["source_paths"] == ["/photos/2024-05-26_IMG_0001.jpg"]
+    assert person["photo_dates"] == ["2024-05-26T10:00:00Z"]
+
 def test_person_create(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MEDIA_MANAGER_HOME", str(tmp_path))
     catalog = tmp_path / "catalog.json"
