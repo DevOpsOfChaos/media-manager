@@ -41,18 +41,21 @@ export default function DashboardPage() {
   }, [])
 
   const [stats, setStats] = useState<{ totalFiles: number; recoverableBytes: number; facesDetected: number } | null>(null)
+  const [statsLoading, setStatsLoading] = useState(false)
   const [recentRuns, setRecentRuns] = useState<HistoryRunEntry[]>([])
 
   // ponytail: duplicates-found stat skipped — no cheap count available without running a full duplicate scan; add if/when a cached scan result becomes available
   useEffect(() => {
     const src = localStorage.getItem("default_source_dir")
     if (!src) return
+    setStatsLoading(true)
     Promise.all([
       libraryStats({ source_dir: src, sample_limit: 1 }),
       sizeReport({ source_dir: src, top_n: 1 }),
     ]).then(([lib, size]) => {
       setStats(prev => ({ totalFiles: lib.total_files, recoverableBytes: size.duplicate_space_wasted_bytes, facesDetected: prev?.facesDetected ?? 0 }))
-    }).catch(() => {})
+      setStatsLoading(false)
+    }).catch(() => { setStatsLoading(false) })
 
     const catalogPath = localStorage.getItem("people_catalog_path")
     if (catalogPath) {
@@ -179,7 +182,17 @@ export default function DashboardPage() {
           )}
 
           {/* Stats row */}
-          {stats && (
+          {statsLoading && (
+            <div className="grid grid-cols-3 gap-2.5">
+              {[0, 1, 2].map(i => (
+                <div key={i} className="rounded-lg border border-border bg-card p-3.5 h-[62px]">
+                  <div className="skeleton h-5 w-16 rounded" />
+                  <div className="skeleton h-3 w-20 rounded mt-2" />
+                </div>
+              ))}
+            </div>
+          )}
+          {!statsLoading && stats && (
             <div className="grid grid-cols-3 gap-2.5">
               <StatCard label={t("Total Files", "Dateien gesamt")} value={stats.totalFiles.toLocaleString()} />
               <StatCard label={t("Recoverable Space", "Rückgewinnbarer Speicher")} value={formatBytes(stats.recoverableBytes)} tone="warning" />
@@ -194,7 +207,7 @@ export default function DashboardPage() {
             <div className="space-y-4">
 
               {/* Quick nav actions */}
-              <div className="rounded-lg border border-border bg-card overflow-hidden">
+              <div className="rounded-lg border border-border bg-card overflow-hidden card-hover">
                 <div className="px-3.5 py-2.5 border-b border-border">
                   <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t("Quick Actions", "Schnellzugriff")}</h2>
                 </div>
@@ -223,7 +236,7 @@ export default function DashboardPage() {
 
               {/* Recent Activity */}
               {recentRuns.length > 0 && (
-                <div className="rounded-lg border border-border bg-card overflow-hidden">
+                <div className="rounded-lg border border-border bg-card overflow-hidden card-hover">
                   <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
                     <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t("Recent Activity", "Letzte Aktivität")}</h2>
                     <button onClick={() => navigate("/history")} className="text-xs text-primary hover:underline">{t("View all →", "Alle ansehen →")}</button>
@@ -243,7 +256,7 @@ export default function DashboardPage() {
               )}
 
               {/* Health scan */}
-              <div className="rounded-lg border border-border bg-card overflow-hidden">
+              <div className="rounded-lg border border-border bg-card overflow-hidden card-hover">
                 <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
                   <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
                     <Activity className="h-3 w-3" />
@@ -299,7 +312,7 @@ export default function DashboardPage() {
             <div className="flex flex-col gap-4">
 
               {/* Watch Folders */}
-              <div className="rounded-lg border border-border bg-card overflow-hidden">
+              <div className="rounded-lg border border-border bg-card overflow-hidden card-hover">
                 <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
                   <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t("Watch Folders", "Überwachte Ordner")}</h2>
                 </div>
@@ -340,7 +353,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Scheduled Tasks */}
-              <div className="rounded-lg border border-border bg-card overflow-hidden">
+              <div className="rounded-lg border border-border bg-card overflow-hidden card-hover">
                 <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
                   <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
                     <Clock className="h-3 w-3" />
@@ -420,7 +433,7 @@ function formatBytes(bytes: number): string {
 function StatCard({ label, value, tone }: { label: string; value: string; tone?: "warning" | "info" }) {
   const valueColor = tone === "warning" ? "text-status-warning" : tone === "info" ? "text-status-info" : "text-foreground"
   return (
-    <div className="rounded-lg border border-border bg-card p-3.5">
+    <div className="rounded-lg border border-border bg-card p-3.5 card-hover">
       <p className={`text-xl font-bold tracking-tight ${valueColor}`}>{value}</p>
       <p className="text-[11px] text-muted-foreground mt-1">{label}</p>
     </div>
