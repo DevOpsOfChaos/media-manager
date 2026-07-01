@@ -102,11 +102,13 @@ const DuplicateGroupCard = ({
   keeperPath,
   onKeep,
   isAccepted,
+  mode,
 }: {
   group: DisplayGroup
   keeperPath: string
   onKeep: (path: string) => void
   isAccepted?: boolean
+  mode: DupMode
 }) => {
   const t = useT()
   const auto = bestFile(group.files)
@@ -115,7 +117,9 @@ const DuplicateGroupCard = ({
     <div className={`rounded-xl border bg-card overflow-hidden transition-opacity ${isAccepted ? "opacity-60" : "border-border"}`}>
       {/* Group header */}
       <div className="px-4 py-2.5 border-b border-border flex items-center gap-3">
-        <span className="text-xs text-muted-foreground">{group.files.length} {t("files", "Dateien")}</span>
+        <span className="text-xs text-muted-foreground">
+          {group.files.length} {t("files", "Dateien")} · {formatSize(group.files[0]?.size ?? 0)} {t("each", "je")} · {mode === "exact" ? t("Exact match", "Exakte Übereinstimmung") : mode === "phash" ? t("Perceptual match", "Perzeptuelle Übereinstimmung") : t("Similar match", "Ähnlichkeits-Match")}
+        </span>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Check className="h-3 w-3 text-primary shrink-0" />
           <span>{t("Recommended:", "Empfohlen:")} <span className="font-medium text-foreground">{basename(auto)}</span></span>
@@ -139,7 +143,7 @@ const DuplicateGroupCard = ({
               onClick={() => onKeep(file.path)}
               className={`flex-shrink-0 rounded-lg overflow-hidden text-left transition-all ${
                 isKeeper
-                  ? "ring-1.5 ring-primary border-2 border-primary"
+                  ? "border-2 border-primary bg-primary/5"
                   : "border-2 border-border hover:border-primary/40"
               }`}
             >
@@ -417,7 +421,7 @@ export default function DuplicatesPage() {
 
               <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
                 {displayGroups.map(g => (
-                  <DuplicateGroupCard key={g.id} group={g} keeperPath={keepers[g.id] ?? g.files[0]?.path ?? ""} onKeep={path => setGroupKeeper(g.id, path)} isAccepted={accepted.has(g.id)} />
+                  <DuplicateGroupCard key={g.id} group={g} keeperPath={keepers[g.id] ?? g.files[0]?.path ?? ""} onKeep={path => setGroupKeeper(g.id, path)} isAccepted={accepted.has(g.id)} mode={mode} />
                 ))}
                 {hasScan && displayGroups.length === 0 && !scanning && (
                   <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
