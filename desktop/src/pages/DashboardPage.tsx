@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { CameraImport } from "@/components/shared/CameraImport"
 import { OnboardingTour } from "@/components/shared/OnboardingTour"
-import { backgroundScan, healthScanDirectory, smartAlbumsSuggest } from "@/lib/tauri-bridge"
+import { backgroundScan, healthScanDirectory, smartAlbumsSuggest, libraryStats, sizeReport, peopleCatalogList, historyList, type HistoryRunEntry } from "@/lib/tauri-bridge"
 import { sendNotification, isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification"
 import {
   FolderOpen, FolderSync, Scan, Users, X, Clock, Plus, Trash2,
@@ -38,6 +38,30 @@ export default function DashboardPage() {
     smartAlbumsSuggest({ source_dir: src, max_files: 500 })
       .then(r => setSmartAlbums(r.suggestions?.slice(0, 4) || []))
       .catch(() => {})
+  }, [])
+
+  const [stats, setStats] = useState<{ totalFiles: number; recoverableBytes: number; facesDetected: number } | null>(null)
+  const [recentRuns, setRecentRuns] = useState<HistoryRunEntry[]>([])
+
+  // ponytail: duplicates-found stat skipped — no cheap count available without running a full duplicate scan; add if/when a cached scan result becomes available
+  useEffect(() => {
+    const src = localStorage.getItem("default_source_dir")
+    if (!src) return
+    Promise.all([
+      libraryStats({ source_dir: src, sample_limit: 1 }),
+      sizeReport({ source_dir: src, top_n: 1 }),
+    ]).then(([lib, size]) => {
+      setStats(prev => ({ totalFiles: lib.total_files, recoverableBytes: size.duplicate_space_wasted_bytes, facesDetected: prev?.facesDetected ?? 0 }))
+    }).catch(() => {})
+
+    const catalogPath = localStorage.getItem("people_catalog_path")
+    if (catalogPath) {
+      peopleCatalogList({ catalog_path: catalogPath })
+        .then(r => setStats(prev => prev ? { ...prev, facesDetected: r.people.reduce((s, p) => s + p.face_count, 0) } : prev))
+        .catch(() => {})
+    }
+
+    historyList().then(r => setRecentRuns(r.runs.slice(0, 5))).catch(() => {})
   }, [])
 
   const [bgMode, setBgMode] = useState(() => {
@@ -154,6 +178,15 @@ export default function DashboardPage() {
             </div>
           )}
 
+          {/* Stats row */}
+          {stats && (
+            <div className="grid grid-cols-3 gap-2.5">
+              <StatCard label={t("Total Files", "Dateien gesamt")} value={stats.totalFiles.toLocaleString()} />
+              <StatCard label={t("Recoverable Space", "Rückgewinnbarer Speicher")} value={formatBytes(stats.recoverableBytes)} tone="warning" />
+              <StatCard label={t("Faces Detected", "Erkannte Gesichter")} value={stats.facesDetected.toLocaleString()} tone="info" />
+            </div>
+          )}
+
           {/* Two-column body */}
           <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-4">
 
@@ -187,6 +220,27 @@ export default function DashboardPage() {
                   ))}
                 </div>
               </div>
+
+              {/* Recent Activity */}
+              {recentRuns.length > 0 && (
+                <div className="rounded-lg border border-border bg-card overflow-hidden">
+                  <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
+                    <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t("Recent Activity", "Letzte Aktivität")}</h2>
+                    <button onClick={() => navigate("/history")} className="text-xs text-primary hover:underline">{t("View all →", "Alle ansehen →")}</button>
+                  </div>
+                  <div className="p-1.5 flex flex-col gap-0.5">
+                    {recentRuns.map(run => (
+                      <div key={run.run_id} className="flex items-start gap-2.5 px-2 py-1.5">
+                        <div className={`h-1.5 w-1.5 rounded-full shrink-0 mt-1.5 ${run.valid ? run.mode === "apply" ? "bg-status-success" : "bg-status-info" : "bg-destructive"}`} />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs text-foreground truncate">{run.command || t("Unknown", "Unbekannt")}</p>
+                          <p className="text-[10px] text-muted-foreground/70">{run.created_at_utc ? new Date(run.created_at_utc).toLocaleString() : "—"}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Health scan */}
               <div className="rounded-lg border border-border bg-card overflow-hidden">
@@ -354,5 +408,21 @@ export default function DashboardPage() {
       <CameraImport />
       {showTour && <OnboardingTour onClose={() => setShowTour(false)} />}
     </>
+  )
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function StatCard({ label, value, tone }: { label: string; value: string; tone?: "warning" | "info" }) {
+  const valueColor = tone === "warning" ? "text-status-warning" : tone === "info" ? "text-status-info" : "text-foreground"
+  return (
+    <div className="rounded-lg border border-border bg-card p-3.5">
+      <p className={`text-xl font-bold tracking-tight ${valueColor}`}>{value}</p>
+      <p className="text-[11px] text-muted-foreground mt-1">{label}</p>
+    </div>
   )
 }
