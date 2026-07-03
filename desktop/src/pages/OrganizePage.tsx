@@ -142,8 +142,9 @@ export default function OrganizePage() {
     if (!preview || !previewIsCurrent) { setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus.")); return }
     if (preview.planned_count === 0) { setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien.")); return }
     setExecuting(true); setError(null)
+    startSim()
     startGlobal(t("Organizing...", "Organisiere..."), preview?.planned_count || 100)
-    try { const r = await organizeApply(currentOptions); updateGlobal(100); setResult(r); setShowSuccess(true) }
+    try { const r = await organizeApply(currentOptions); completeSim(); updateGlobal(100); setResult(r); setShowSuccess(true) }
     catch (e) { setError(userFriendlyError(e).message || String(e)) }
     finally { setTimeout(() => finishGlobal(), 500); setExecuting(false) }
   }

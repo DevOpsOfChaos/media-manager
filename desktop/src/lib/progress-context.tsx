@@ -1,4 +1,7 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react"
+import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from "react"
+import { listen } from "@tauri-apps/api/event"
+import type { ProgressEvent } from "@/types"
+import { isTauriAppAvailable } from "@/lib/tauri-bridge"
 
 export interface ProgressState {
   active: boolean
@@ -25,6 +28,45 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
     total: 0,
     startedAt: 0,
   })
+
+  useEffect(() => {
+    if (!isTauriAppAvailable()) return
+
+    const unlistenStarted = listen<{ label: string }>("operation:started", (event) => {
+      setProgress((prev) => ({
+        active: true,
+        label: event.payload.label,
+        current: prev.active ? prev.current : 0,
+        total: prev.active ? prev.total : 0,
+        startedAt: prev.active ? prev.startedAt : Date.now(),
+      }))
+    })
+
+    const unlistenProgress = listen<ProgressEvent>("operation:progress", (event) => {
+      const p = event.payload
+      setProgress((prev) => ({
+        active: true,
+        label: p.label || prev.label,
+        current: p.current,
+        total: p.total,
+        startedAt: prev.startedAt || Date.now(),
+      }))
+    })
+
+    const unlistenCompleted = listen("operation:completed", () => {
+      setProgress((prev) => ({
+        ...prev,
+        current: prev.total || prev.current,
+        active: false,
+      }))
+    })
+
+    return () => {
+      unlistenStarted.then(fn => fn())
+      unlistenProgress.then(fn => fn())
+      unlistenCompleted.then(fn => fn())
+    }
+  }, [])
 
   const startProgress = useCallback((label: string, total: number) => {
     setProgress({

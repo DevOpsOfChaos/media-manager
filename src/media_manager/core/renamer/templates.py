@@ -21,6 +21,7 @@ def sanitize_filename(value: str) -> str:
 
 def render_rename_filename(file_path: Path, resolution: DateResolution, template: str, *, index: int, source_root: Path | None = None) -> str:
     dt = resolution.resolved_datetime
+    metadata = resolution.metadata or {}
 
     def replace(match: re.Match[str]) -> str:
         token_name = match.group(1)
@@ -37,15 +38,16 @@ def render_rename_filename(file_path: Path, resolution: DateResolution, template
         if token_name == "year_month": return dt.strftime("%Y-%m")
         if token_name == "year_month_day": return dt.strftime("%Y-%m-%d")
         if token_name == "stem": return sanitize_filename(file_path.stem)
-        if token_name == "suffix": return file_path.suffix
+        if token_name in {"suffix", "ext"}: return file_path.suffix
         if token_name == "source_name": return sanitize_filename(source_root.name if source_root is not None else "")
+        if token_name == "camera": return sanitize_filename(metadata.get("Model") or metadata.get("CameraModelName") or "Unknown")
         if token_name == "index": return f"{index:04d}"
         raise ValueError(f"Unknown rename template token: {token_name}")
 
     rendered = _PLACEHOLDER_RE.sub(replace, template)
     if "{" in rendered or "}" in rendered:
         raise ValueError("Rename template contains unmatched braces or unsupported placeholders.")
-    includes_suffix = "{suffix}" in template
+    includes_suffix = "{suffix}" in template or "{ext}" in template
     cleaned = sanitize_filename(rendered)
     if not cleaned:
         raise ValueError("Rename template produced an empty file name.")

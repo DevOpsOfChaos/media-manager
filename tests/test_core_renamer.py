@@ -55,6 +55,32 @@ def test_render_rename_filename_supports_suffix_and_source_tokens() -> None:
     assert rendered == "DCIM_0007_IMG_0001.JPG"
 
 
+def test_render_rename_filename_supports_time_camera_and_ext_tokens() -> None:
+    file_path = Path("/camera/DCIM/IMG_0001.JPG")
+    resolution = DateResolution(
+        path=file_path,
+        resolved_datetime=datetime(2024, 8, 10, 11, 12, 13),
+        resolved_value="2024-08-10 11:12:13",
+        source_kind="metadata",
+        source_label="EXIF:DateTimeOriginal",
+        confidence="high",
+        timezone_status="naive",
+        reason="test fixture",
+        candidates_checked=1,
+        metadata={"Model": "Canon EOS"},
+    )
+
+    rendered = render_rename_filename(
+        file_path,
+        resolution,
+        "{camera}_{date:%Y-%m-%d_%H-%M-%S}{ext}",
+        index=1,
+        source_root=Path("/camera/DCIM"),
+    )
+
+    assert rendered == "Canon EOS_2024-08-10_11-12-13.JPG"
+
+
 def test_sanitize_filename_replaces_windows_invalid_characters() -> None:
     assert sanitize_filename('bad:name*with?chars') == "bad_name_with_chars"
 

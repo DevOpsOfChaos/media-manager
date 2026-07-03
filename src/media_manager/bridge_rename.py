@@ -31,7 +31,7 @@ def _parse_options(payload: dict) -> RenamePlannerOptions:
 
     return RenamePlannerOptions(
         source_dirs=source_dirs,
-        template=payload.get("template") or payload.get("pattern", "{date:%Y-%m-%d}_{stem}"),
+        template=payload.get("template") or payload.get("pattern", "{date:%Y-%m-%d_%H-%M-%S}_{stem}"),
         recursive=payload.get("recursive", True),
         include_hidden=payload.get("include_hidden", False),
         follow_symlinks=payload.get("follow_symlinks", False),

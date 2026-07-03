@@ -20,15 +20,17 @@ import { PAYPAL_DONATE_URL } from "@/lib/external-links"
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const TEMPLATES = [
-  { id: "date-name",   label: "Date + Original name",    labelDe: "Datum + Originalname",    pattern: "{date:%Y-%m-%d}_{stem}",         example: "2024-05-26_IMG_0001.jpg" },
-  { id: "camera-date", label: "Camera + Date + Name",    labelDe: "Kamera + Datum + Name",    pattern: "{camera}_{date:%Y-%m-%d}_{stem}", example: "iPhone_2024-05-26_IMG_0001.jpg" },
-  { id: "date-only",   label: "Date only",               labelDe: "Nur Datum",                pattern: "{date:%Y%m%d}_{stem}",           example: "20240526_IMG_0001.jpg" },
-  { id: "year-date",   label: "Year / Date + Name",      labelDe: "Jahr / Datum + Name",      pattern: "{date:%Y}/{date:%Y-%m-%d}_{stem}", example: "2024/2024-05-26_IMG_0001.jpg" },
+  { id: "date-name",   label: "Date + Time + Original",  labelDe: "Datum + Uhrzeit + Original", pattern: "{date:%Y-%m-%d_%H-%M-%S}_{stem}",          example: "2024-05-26_14-03-22_IMG_0001.jpg" },
+  { id: "camera-date", label: "Camera + Date + Time",    labelDe: "Kamera + Datum + Uhrzeit",    pattern: "{camera}_{date:%Y-%m-%d_%H-%M-%S}_{stem}", example: "iPhone_2024-05-26_14-03-22_IMG_0001.jpg" },
+  { id: "date-only",   label: "Date + Time",             labelDe: "Datum + Uhrzeit",             pattern: "{date:%Y%m%d_%H%M%S}_{stem}",              example: "20240526_140322_IMG_0001.jpg" },
+  { id: "year-date",   label: "Year / Date + Time",      labelDe: "Jahr / Datum + Uhrzeit",      pattern: "{date:%Y}/{date:%Y-%m-%d_%H-%M-%S}_{stem}", example: "2024/2024-05-26_14-03-22_IMG_0001.jpg" },
 ]
 
 const TOKENS = [
   { token: "{date:%Y-%m-%d}", label: "2024-05-26" },
+  { token: "{date:%Y-%m-%d_%H-%M-%S}", label: "2024-05-26_14-03-22" },
   { token: "{date:%Y%m%d}",  label: "20240526"   },
+  { token: "{date:%Y%m%d_%H%M%S}",  label: "20240526_140322"   },
   { token: "{date:%Y}",      label: "2024"        },
   { token: "{date:%B}",      label: "May"         },
   { token: "{stem}",         label: "IMG_0001"    },
@@ -50,6 +52,20 @@ function buildRenameOptions(options: { sourceDir: string; pattern: string; recur
 
 function buildRenameOptionsSignature(options: ReturnType<typeof buildRenameOptions>): string { return JSON.stringify(options) }
 
+function renderPatternPreview(pattern: string): string {
+  const rendered = pattern
+    .replace("{date:%Y-%m-%d_%H-%M-%S}", "2024-05-26_14-03-22")
+    .replace("{date:%Y%m%d_%H%M%S}", "20240526_140322")
+    .replace("{date:%Y-%m-%d}", "2024-05-26")
+    .replace("{date:%Y%m%d}", "20240526")
+    .replace("{date:%Y}", "2024")
+    .replace("{date:%B}", "May")
+    .replace("{stem}", "IMG_0001")
+    .replace("{camera}", "iPhone")
+    .replace("{ext}", ".jpg")
+  return rendered.toLowerCase().endsWith(".jpg") ? rendered : `${rendered}.jpg`
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function RenamePage() {
@@ -67,7 +83,7 @@ export default function RenamePage() {
   const [showSuccess, setShowSuccess]           = useState(false)
 
   const [sourceDir,     setSourceDir]     = useState("")
-  const [pattern,       setPattern]       = useState("{date:%Y-%m-%d}_{stem}")
+  const [pattern,       setPattern]       = useState("{date:%Y-%m-%d_%H-%M-%S}_{stem}")
   const [recursive,     setRecursive]     = useState(true)
   const [includeHidden, setIncludeHidden] = useState(false)
 
@@ -90,8 +106,9 @@ export default function RenamePage() {
     if (!preview || !previewIsCurrent) { setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus.")); return }
     if (preview.planned_count === 0) { setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien.")); return }
     setExecuting(true); setError(null)
+    startSim()
     startGlobal(t("Renaming...", "Benenne um..."), preview?.planned_count || 100)
-    try { const r = await renameApply(currentOptions); updateGlobal(100); setResult(r); setShowSuccess(true) }
+    try { const r = await renameApply(currentOptions); completeSim(); updateGlobal(100); setResult(r); setShowSuccess(true) }
     catch (e) { setError(userFriendlyError(e).message || String(e)) }
     finally { setTimeout(() => finishGlobal(), 500); setExecuting(false) }
   }
@@ -207,7 +224,7 @@ export default function RenamePage() {
               {pattern && (
                 <div className="mt-3 rounded-lg border border-border/50 bg-muted/30 px-3 py-2">
                   <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{t("Preview", "Vorschau")}</p>
-                  <p className="text-xs font-mono text-primary/80">IMG_0001.jpg → {pattern.replace("{date:%Y-%m-%d}", "2024-05-26").replace("{date:%Y%m%d}", "20240526").replace("{date:%Y}", "2024").replace("{date:%B}", "May").replace("{stem}", "IMG_0001").replace("{camera}", "iPhone").replace("{ext}", ".jpg")}.jpg</p>
+                  <p className="text-xs font-mono text-primary/80">IMG_0001.jpg → {renderPatternPreview(pattern)}</p>
                 </div>
               )}
 
