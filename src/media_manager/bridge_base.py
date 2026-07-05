@@ -31,12 +31,14 @@ def fail(message: str, exit_code: int = 1) -> int:
 def emit_progress_json(current: int, total: int, stage: str = "", label: str = "") -> None:
     """Write a progress JSON line to stderr for the Rust host to forward."""
     elapsed = 0.0
-    pct = round(current / max(total, 1) * 100, 1)
+    safe_current = min(max(current, 0), max(total, 0))
+    safe_total = max(total, 0)
+    pct = round(safe_current / max(safe_total, 1) * 100, 1)
     eta = 0.0
     payload = {
         "kind": "progress",
-        "current": current,
-        "total": total,
+        "current": safe_current,
+        "total": safe_total,
         "percent": pct,
         "stage": stage,
         "label": label,
@@ -60,4 +62,3 @@ def validate_app_path(path: Path) -> Path:
     except ValueError:
         raise ValueError(f"Path {resolved} is outside app directory {app_dir}")
     return resolved
-

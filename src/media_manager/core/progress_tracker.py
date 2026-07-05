@@ -172,13 +172,17 @@ class SimpleProgressTracker:
 
     @property
     def percent(self) -> float:
-        return self.current / max(self.total, 1) * 100
+        safe_current = min(max(self.current, 0), max(self.total, 0))
+        return safe_current / max(self.total, 1) * 100
 
     @property
     def eta_seconds(self) -> float:
         elapsed = time.perf_counter() - self.start_time
-        rate = self.current / max(elapsed, 0.1)
-        return max(0, (self.total - self.current) / max(rate, 0.1))
+        safe_current = min(max(self.current, 0), max(self.total, 0))
+        if safe_current <= 0:
+            return 0.0
+        rate = safe_current / max(elapsed, 0.1)
+        return max(0, (max(self.total, 0) - safe_current) / max(rate, 0.1))
 
     @property
     def elapsed_seconds(self) -> float:
@@ -208,10 +212,12 @@ class SimpleProgressTracker:
         self.update(self.total, stage="done", label=message, emit=True)
 
     def to_dict(self) -> dict:
+        safe_current = min(max(self.current, 0), max(self.total, 0))
+        safe_total = max(self.total, 0)
         return {
             "kind": "progress",
-            "current": self.current,
-            "total": self.total,
+            "current": safe_current,
+            "total": safe_total,
             "percent": round(self.percent, 1),
             "stage": self.stage,
             "label": self._label,

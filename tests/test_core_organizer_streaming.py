@@ -4,7 +4,21 @@ from datetime import datetime
 from pathlib import Path
 
 from media_manager.core.organizer.models import OrganizePlannerOptions
-from media_manager.core.organizer.planner import stream_organize_plan
+from media_manager.core.organizer.planner import build_organize_dry_run_date_batched, stream_organize_plan
+
+
+class CaptureProgress:
+    def __init__(self) -> None:
+        self.ticks: list[tuple[int, int, str]] = []
+
+    def enter_phase(self, name: str, message: str = "") -> None:
+        pass
+
+    def tick_count(self, done: int, total: int, message: str = "") -> None:
+        self.ticks.append((done, total, message))
+
+    def done(self, message: str = "") -> None:
+        pass
 
 
 def _resolution(path: Path, dt: datetime):
@@ -94,3 +108,50 @@ class TestStreamOrganizePlan:
         entries = list(stream_organize_plan(options))
         for entry in entries:
             assert entry.status == "error"
+
+
+def test_date_batched_progress_counts_completed_groups(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    dates = {
+        "jan.jpg": datetime(2024, 1, 10, 11, 12, 13),
+        "feb.jpg": datetime(2024, 2, 10, 11, 12, 13),
+        "mar.jpg": datetime(2024, 3, 10, 11, 12, 13),
+        "apr.jpg": datetime(2024, 4, 10, 11, 12, 13),
+    }
+    for name in dates:
+        (source / name).write_bytes(b"jpg")
+
+    from media_manager.core.media_cache import MediaCache
+
+    def no_cache(cls):
+        raise OSError("no cache")
+
+    monkeypatch.setattr(MediaCache, "get", classmethod(no_cache))
+    monkeypatch.setattr(
+        "media_manager.exiftool.read_exiftool_metadata_batch",
+        lambda paths, **kwargs: {
+            path: {"EXIF:DateTimeOriginal": dates[path.name].strftime("%Y:%m:%d %H:%M:%S")}
+            for path in paths
+        },
+    )
+    monkeypatch.setattr(
+        "media_manager.core.organizer.planner.inspect_media_files_batch",
+        lambda paths, **kwargs: {},
+    )
+    monkeypatch.setattr(
+        "media_manager.core.organizer.planner.resolve_capture_datetime",
+        lambda file_path, exiftool_path=None, **kwargs: _resolution(file_path, dates[file_path.name]),
+    )
+
+    progress = CaptureProgress()
+    plan = build_organize_dry_run_date_batched(
+        OrganizePlannerOptions(source_dirs=(source,), target_root=target, pattern="{year}/{year_month_day}"),
+        progress=progress,
+    )
+
+    group_ticks = [tick[:2] for tick in progress.ticks if "Processed" in tick[2]]
+    assert plan.planned_count == 4
+    assert group_ticks == [(1, 4), (2, 4), (3, 4), (4, 4)]

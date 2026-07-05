@@ -44,11 +44,12 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
 
     const unlistenProgress = listen<ProgressEvent>("operation:progress", (event) => {
       const p = event.payload
+      const total = Math.max(p.total, 0)
       setProgress((prev) => ({
         active: true,
         label: p.label || prev.label,
-        current: p.current,
-        total: p.total,
+        current: Math.min(Math.max(p.current, 0), total),
+        total,
         startedAt: prev.startedAt || Date.now(),
       }))
     })
@@ -73,13 +74,16 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       active: true,
       label,
       current: 0,
-      total,
+      total: Math.max(total, 0),
       startedAt: Date.now(),
     })
   }, [])
 
   const updateProgress = useCallback((current: number) => {
-    setProgress(prev => ({ ...prev, current }))
+    setProgress(prev => ({
+      ...prev,
+      current: Math.min(Math.max(current, 0), prev.total),
+    }))
   }, [])
 
   const finishProgress = useCallback(() => {

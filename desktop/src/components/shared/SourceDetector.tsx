@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FolderOpen, Smartphone, Camera, HardDrive, Clock } from "lucide-react"
 import { libraryBrowsePaginated, type LibraryBrowsePaginatedResult } from "@/lib/tauri-bridge"
+import { getDefaultSourceDir, saveSourceDir } from "@/lib/source-dir"
 
 interface DetectedSource {
   type: "device" | "recent" | "favorite"
@@ -19,18 +20,11 @@ interface SourceDetectorProps {
   targetValue?: string
   onTargetChange?: (path: string) => void
   showTarget?: boolean
+  autoFillSource?: boolean
+  rememberSource?: boolean
 }
 
-function saveRecent(path: string) {
-  try {
-    const recent: string[] = JSON.parse(localStorage.getItem("recent_source_dirs") || "[]")
-    const filtered = recent.filter((p: string) => p !== path)
-    filtered.unshift(path)
-    localStorage.setItem("recent_source_dirs", JSON.stringify(filtered.slice(0, 5)))
-  } catch {}
-}
-
-export function SourceDetector({ value, onChange, targetValue, onTargetChange, showTarget = true }: SourceDetectorProps) {
+export function SourceDetector({ value, onChange, targetValue, onTargetChange, showTarget = true, autoFillSource = true, rememberSource = true }: SourceDetectorProps) {
   const t = useT()
   const [sources, setSources] = useState<DetectedSource[]>([])
   const [scanning, setScanning] = useState(false)
@@ -39,6 +33,13 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
   useEffect(() => {
     loadSuggestions()
   }, [])
+
+  useEffect(() => {
+    if (!autoFillSource) return
+    if (value.trim()) return
+    const defaultSource = getDefaultSourceDir()
+    if (defaultSource) onChange(defaultSource)
+  }, [autoFillSource, onChange, value])
 
   const loadSuggestions = async () => {
     if (scanning) return
@@ -58,7 +59,7 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
       setError(t("Recent source suggestions could not be loaded.", "Letzte Quellvorschläge konnten nicht geladen werden."))
     }
 
-    const defaultSource = localStorage.getItem("default_source_dir") || ""
+    const defaultSource = getDefaultSourceDir()
     if (defaultSource && !items.some(item => item.path === defaultSource)) {
       items.push({
         type: "favorite",
@@ -100,7 +101,7 @@ export function SourceDetector({ value, onChange, targetValue, onTargetChange, s
 
   const chooseSource = (path: string, remember = true) => {
     onChange(path)
-    if (remember && path.trim()) saveRecent(path.trim())
+    if (rememberSource) saveSourceDir(path, remember)
   }
 
   const chooseTarget = (path: string) => {

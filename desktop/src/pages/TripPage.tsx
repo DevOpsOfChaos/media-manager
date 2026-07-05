@@ -31,6 +31,7 @@ import { userFriendlyError, type FriendlyError } from "@/lib/error-utils"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
 import { loadFavorite, saveFavorite, hasFavorite } from "@/lib/favorites-store"
 import { toast } from "@/lib/toast"
+import { getDefaultSourceDir, saveSourceDir } from "@/lib/source-dir"
 import {
   Plus,
   FolderOpen,
@@ -325,7 +326,7 @@ export default function TripPage() {
   const [trips, setTrips] = useState<TripEntry[]>([])
   const [loadingTrips, setLoadingTrips] = useState(false)
   const [wizardStep, setWizardStep] = useState<WizardStep | null>(null)
-  const [sourceDirs, setSourceDirs] = useState<string[]>([""])
+  const [sourceDirs, setSourceDirs] = useState<string[]>(() => [getDefaultSourceDir()])
   const [targetRoot, setTargetRoot] = useState("")
   const [label, setLabel] = useState("")
   const [dateFrom, setDateFrom] = useState("")
@@ -449,7 +450,10 @@ export default function TripPage() {
 
   const addSourceDir = () => setSourceDirs((prev) => [...prev, ""])
   const removeSourceDir = (i: number) => setSourceDirs((prev) => prev.filter((_, idx) => idx !== i))
-  const setSourceDir = (i: number, val: string) => setSourceDirs((prev) => prev.map((d, idx) => (idx === i ? val : d)))
+  const setSourceDir = (i: number, val: string) => {
+    setSourceDirs((prev) => prev.map((d, idx) => (idx === i ? val : d)))
+    if (i === 0) saveSourceDir(val, false)
+  }
 
   const computedTotalSizeGb = (): string => {
     if (!preview) return "—"
@@ -515,7 +519,7 @@ export default function TripPage() {
 
   const exitWizard = () => {
     setWizardStep(null); setPreview(null); setPreviewSignature(null); setResult(null); setError(null)
-    setSourceDirs([""]); setLabel(""); setDateFrom(""); setDateTo(""); setMode("hardlink")
+    setSourceDirs([getDefaultSourceDir()]); setLabel(""); setDateFrom(""); setDateTo(""); setMode("hardlink")
   }
 
   // ── Routing: detail views ──
@@ -707,7 +711,7 @@ export default function TripPage() {
             onClick={() => {
               setWizardStep("settings")
               setPreview(null); setPreviewSignature(null); setResult(null); setError(null)
-              setSourceDirs([""]); setTargetRoot(tripsRoot); setLabel(""); setDateFrom(""); setDateTo(""); setMode("hardlink")
+              setSourceDirs([getDefaultSourceDir()]); setTargetRoot(tripsRoot); setLabel(""); setDateFrom(""); setDateTo(""); setMode("hardlink")
             }}
           >
             <FolderOpen className="w-4 h-4 mr-1" /> {t("Build from files", "Aus Dateien")}

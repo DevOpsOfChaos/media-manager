@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 
 import { Play, CheckCircle2, Loader2, XCircle, ArrowLeftRight } from "lucide-react"
 import { open } from "@tauri-apps/plugin-dialog"
+import { getDefaultSourceDir, saveSourceDir } from "@/lib/source-dir"
 
 type StepStatus = "pending" | "running" | "done" | "error" | "skipped"
 
@@ -66,7 +67,7 @@ function buildWorkflowSteps(
 
 export default function WorkflowRunnerPage() {
   const t = useT()
-  const [sourceDir, setSourceDir] = useState(() => localStorage.getItem("default_source_dir") || "")
+  const [sourceDir, setSourceDir] = useState(() => getDefaultSourceDir())
   const [targetDir, setTargetDir] = useState("")
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -258,6 +259,7 @@ export default function WorkflowRunnerPage() {
 
   const syncSourceTarget = useCallback((nextSource: string) => {
     setSourceDir(nextSource)
+    saveSourceDir(nextSource, false)
     if (effectiveInPlace) {
       setTargetDir(nextSource)
     }

@@ -20,6 +20,7 @@ import {
 } from "@/lib/tauri-bridge"
 import type { Language, Theme, Density } from "@/types"
 import { FolderSearch, X, Check, RotateCcw, Settings, FolderOpen, ScanFace, Cpu, Download, Upload } from "lucide-react"
+import { getDefaultSourceDir, saveSourceDir } from "@/lib/source-dir"
 
 const CATEGORIES = [
   { id: "general",  label: ["General",          "Allgemein"],         icon: Settings  },
@@ -39,7 +40,7 @@ export default function SettingsPage() {
   const [diagOpen, setDiagOpen] = useState(false)
   const [discoveredFolders, setDiscoveredFolders] = useState<string[]>([])
   const [scanningFolders, setScanningFolders] = useState(false)
-  const [defaultSourceDir, setDefaultSourceDir] = useState(() => localStorage.getItem("default_source_dir") || "")
+  const [defaultSourceDir, setDefaultSourceDir] = useState(() => getDefaultSourceDir())
   const [showQuickSetup, setShowQuickSetup] = useState(() => !localStorage.getItem("quick_setup_done"))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [justSaved, setJustSaved] = useState(false)
@@ -256,7 +257,7 @@ export default function SettingsPage() {
                   <label className="text-sm font-medium block mb-2">{t("Default source directory", "Standard-Quellverzeichnis")}</label>
                   <div className="flex gap-2">
                     <Input value={defaultSourceDir} placeholder={t("e.g. C:\\Photos", "z.B. C:\\Fotos")} className="text-xs font-mono"
-                      onChange={e => { setDefaultSourceDir(e.target.value); validateField("default_source_dir", e.target.value); localStorage.setItem("default_source_dir", e.target.value) }} />
+                      onChange={e => { setDefaultSourceDir(e.target.value); validateField("default_source_dir", e.target.value); saveSourceDir(e.target.value, false) }} />
                   </div>
                 </div>
                 <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5 self-start" onClick={handleScanMediaFolders} disabled={scanningFolders}>
@@ -269,7 +270,7 @@ export default function SettingsPage() {
                     <div className="flex flex-wrap gap-2">
                       {discoveredFolders.map(folder => (
                         <Badge key={folder} variant={folder === defaultSourceDir ? "default" : "secondary"} className="cursor-pointer hover:opacity-80 text-xs"
-                          role="button" tabIndex={0} onClick={() => { setDefaultSourceDir(folder); localStorage.setItem("default_source_dir", folder) }}>
+                          role="button" tabIndex={0} onClick={() => { setDefaultSourceDir(folder); saveSourceDir(folder) }}>
                           {folder}
                         </Badge>
                       ))}

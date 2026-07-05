@@ -49,10 +49,13 @@ export function MiniProgressOverlay() {
     } catch {}
   }
 
-  const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0
+  const current = Math.min(Math.max(progress.current, 0), progress.total)
+  const pct = progress.total > 0
+    ? Math.min(100, Math.max(0, Math.round((current / progress.total) * 100)))
+    : 0
   const elapsed = elapsedDisplay
-  const rate = progress.current / Math.max(elapsed, 0.1)
-  const remaining = (progress.total - progress.current) / Math.max(rate, 0.1)
+  const rate = current > 0 ? current / Math.max(elapsed, 0.1) : 0
+  const remaining = rate > 0 ? (progress.total - current) / rate : NaN
   const fmt = (s: number) => isFinite(s) && s >= 0 ? (s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s/60)}m` : `${Math.round(s/3600)}h`) : "—"
 
   // Completion card
@@ -87,7 +90,7 @@ export function MiniProgressOverlay() {
             <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${Math.max(pct, 1)}%` }} />
           </div>
           <div className="flex justify-between text-xs text-muted-foreground">
-            <span>{pct}% · {progress.current.toLocaleString()}/{progress.total.toLocaleString()}</span>
+            <span>{pct}% · {current.toLocaleString()}/{progress.total.toLocaleString()}</span>
             <span>ETA {fmt(remaining)}</span>
           </div>
           <Button variant="outline" size="sm" className="w-full" onClick={restoreWindow}>
@@ -108,7 +111,7 @@ export function MiniProgressOverlay() {
           <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${Math.max(pct, 1)}%` }} />
         </div>
         <div className="flex justify-between text-sm text-muted-foreground">
-          <span>{pct}% · {progress.current.toLocaleString()}/{progress.total.toLocaleString()}</span>
+          <span>{pct}% · {current.toLocaleString()}/{progress.total.toLocaleString()}</span>
           <span>ETA {fmt(remaining)} · {fmt(elapsed)}</span>
         </div>
         <Button variant="outline" onClick={shrinkWindow}>

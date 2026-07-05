@@ -5,7 +5,8 @@ import json
 from io import StringIO
 from unittest.mock import patch
 
-from media_manager.bridge_base import emit, fail
+from media_manager.bridge_base import emit, emit_progress_json, fail
+from media_manager.core.progress_tracker import SimpleProgressTracker
 
 
 class TestEmit:
@@ -87,3 +88,33 @@ class TestEmitAndFailIntegration:
         stderr_data = json.loads(mock_stderr.getvalue())
         assert stdout_data == {"ok": True}
         assert stderr_data == {"error": "error occurred"}
+
+
+class TestProgressJson:
+    def test_emit_progress_json_clamps_realistic_bounds(self):
+        with patch("sys.stderr", new_callable=StringIO) as mock_stderr:
+            emit_progress_json(105, 100, stage="scan", label="Scanning")
+        data = json.loads(mock_stderr.getvalue())
+        assert data["current"] == 100
+        assert data["total"] == 100
+        assert data["percent"] == 100.0
+        assert data["stage"] == "scan"
+        assert data["label"] == "Scanning"
+
+    def test_emit_progress_json_never_goes_negative(self):
+        with patch("sys.stderr", new_callable=StringIO) as mock_stderr:
+            emit_progress_json(-3, 100)
+        data = json.loads(mock_stderr.getvalue())
+        assert data["current"] == 0
+        assert data["percent"] == 0.0
+
+    def test_simple_progress_tracker_clamps_output(self):
+        tracker = SimpleProgressTracker(current=250, total=200)
+        data = tracker.to_dict()
+        assert data["current"] == 200
+        assert data["total"] == 200
+        assert data["percent"] == 100.0
+
+    def test_simple_progress_tracker_does_not_invent_eta_before_progress(self):
+        tracker = SimpleProgressTracker(current=0, total=100)
+        assert tracker.to_dict()["eta_seconds"] == 0.0

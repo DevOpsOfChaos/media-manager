@@ -32,7 +32,7 @@ export function ProgressOverlay() {
     const unlistenProgress = listen<ProgressEvent>("operation:progress", (event) => {
       const p = event.payload
       if (p.total > 0) {
-        setPct(p.percent)
+        setPct(Math.min(100, Math.max(0, p.percent)))
         setStageLabel(p.label || p.stage)
       }
     })

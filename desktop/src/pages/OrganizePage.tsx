@@ -21,6 +21,7 @@ import { Zap, Check, RotateCcw, FolderSync, Heart, Coffee, ChevronRight } from "
 import type { OrganizePlannerOptions, OrganizePreviewResponse, OrganizeExecutionResult } from "@/types"
 import type { DateSource } from "@/types/organizer"
 import { PAYPAL_DONATE_URL } from "@/lib/external-links"
+import { getDefaultSourceDir } from "@/lib/source-dir"
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -103,9 +104,8 @@ export default function OrganizePage() {
   const [executing, setExecuting]               = useState(false)
   const [showSuccess, setShowSuccess]           = useState(false)
 
-  const defaultTarget = localStorage.getItem("default_source_dir") || ""
   const [sourceDir, setSourceDir]       = useState("")
-  const [targetDir, setTargetDir]       = useState(defaultTarget)
+  const [targetDir, setTargetDir]       = useState(() => getDefaultSourceDir())
   const [pattern, setPattern]           = useState("{year}/{month_name}/{day}")
   const [customPattern, setCustomPattern] = useState(false)
   const [operationMode, setOperationMode] = useState<"copy" | "move" | "link">("link")
@@ -137,13 +137,13 @@ export default function OrganizePage() {
     finally { setLoading(false) }
   }
 
-  const runApply = async () => {
+  const runApply = async (requirePreview = false) => {
     if (!isTauriAppAvailable()) { setError(t("Desktop bridge unavailable in browser preview.", "Desktop-Bridge in der Browser-Vorschau nicht verfügbar.")); return }
-    if (!preview || !previewIsCurrent) { setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus.")); return }
-    if (preview.planned_count === 0) { setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien.")); return }
+    if (requirePreview && (!preview || !previewIsCurrent)) { setError(t("Run a current preview before executing.", "Führe vor der Ausführung eine aktuelle Vorschau aus.")); return }
+    if (preview && previewIsCurrent && preview.planned_count === 0) { setError(t("The current preview has no files to execute.", "Die aktuelle Vorschau enthält keine ausführbaren Dateien.")); return }
     setExecuting(true); setError(null)
     startSim()
-    startGlobal(t("Organizing...", "Organisiere..."), preview?.planned_count || 100)
+    startGlobal(t("Organizing...", "Organisiere..."), preview && previewIsCurrent ? preview.planned_count : 100)
     try { const r = await organizeApply(currentOptions); completeSim(); updateGlobal(100); setResult(r); setShowSuccess(true) }
     catch (e) { setError(userFriendlyError(e).message || String(e)) }
     finally { setTimeout(() => finishGlobal(), 500); setExecuting(false) }
@@ -223,7 +223,7 @@ export default function OrganizePage() {
                 </div>
               )}
 
-              <SourceDetector value={sourceDir} onChange={setSourceDir} targetValue={targetDir} onTargetChange={setTargetDir} />
+              <SourceDetector value={sourceDir} onChange={setSourceDir} targetValue={targetDir} onTargetChange={setTargetDir} autoFillSource={false} rememberSource={false} />
               <div className="mt-6">
                 <Button className="w-full" size="lg" onClick={goNext} disabled={!sourceDir || !targetDir}>
                   {t("Next: Pattern", "Weiter: Muster")} <ChevronRight className="h-4 w-4 ml-1" />
@@ -331,8 +331,8 @@ export default function OrganizePage() {
                 <Button className="flex-1" onClick={async () => { const ok = await runPreview(); if (ok) goNext() }} disabled={loading}>
                   {loading ? t("Scanning...", "Scanne...") : t("Preview", "Vorschau")}
                 </Button>
-                <Button variant="secondary" className="flex-1 gap-1.5" onClick={runApply} disabled={!preview || !previewIsCurrent || preview.planned_count === 0}>
-                  <Zap className="h-4 w-4" /> {t("Direct execute", "Direkt ausführen")}
+                <Button variant="secondary" className="flex-1 gap-1.5" onClick={() => runApply()} disabled={loading || executing || !sourceDir || !targetDir}>
+                  <Zap className="h-4 w-4" /> {t("Execute", "Ausführen")}
                 </Button>
               </div>
               {preview && !previewIsCurrent && (
@@ -376,7 +376,7 @@ export default function OrganizePage() {
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Size", "Größe")}</p>
                 </div>
               </div>
-              <Button className="w-full" size="lg" onClick={runApply} disabled={!previewIsCurrent || preview.planned_count === 0}>
+              <Button className="w-full" size="lg" onClick={() => runApply(true)} disabled={!previewIsCurrent || preview.planned_count === 0}>
                 <Check className="h-4 w-4 mr-2" />{t(`Apply — ${preview.planned_count} files`, `Ausführen — ${preview.planned_count} Dateien`)}
               </Button>
               {!previewIsCurrent && <p className="text-xs text-status-warning mt-2">{t("Options changed — go back and run preview again.", "Optionen geändert — zurück und Vorschau neu erstellen.")}</p>}

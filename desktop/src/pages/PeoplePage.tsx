@@ -1,7 +1,7 @@
 // desktop/src/pages/PeoplePage.tsx
 // Visual refresh — denser person grid, 70px avatars, improved scan bar badges, all logic preserved
 
-import { useState, useCallback, useEffect, useRef, lazy, Suspense } from "react"
+import { useState, useCallback, useEffect, lazy, Suspense } from "react"
 import { useNavigate } from "react-router-dom"
 import { useT } from "@/lib/i18n"
 import { PageHeader } from "@/components/layout/PageHeader"
@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
-import { Switch } from "@/components/ui/switch"
 import {
   peopleCatalogList, peoplePersonRename, peoplePersonCreate, peoplePersonReassign,
   peoplePersonMerge, peopleScan, peopleScanStatus, peopleFaceIgnore, peopleFaceAge,
@@ -23,6 +22,7 @@ import { toast } from "@/lib/toast"
 import { Users, User, Pencil, UserPlus, ArrowLeft, X, Check, ImageOff, GitMerge, MoreHorizontal, EyeOff, Zap, FolderOpen, Loader2, ScanFace } from "lucide-react"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useFirstRunHint } from "@/lib/use-first-run-hint"
+import { getDefaultSourceDir, saveSourceDir } from "@/lib/source-dir"
 
 const FaceReviewSwiper = lazy(() => import("@/components/shared/FaceReviewSwiper").then(m => ({ default: m.FaceReviewSwiper })))
 
@@ -58,15 +58,13 @@ export default function PeoplePage() {
   }
 
   const [catalogPath, setCatalogPathState] = useState(() => localStorage.getItem("people_catalog_path") || "")
-  const [enabled, setEnabled] = useState(() => localStorage.getItem("people_scan_enabled") === "true")
   const [catalog, setCatalog] = useState<CatalogListResponse | null>(null)
   const [_loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [sourceDir, setSourceDirState] = useState(() => localStorage.getItem("people_scan_source") || "")
+  const [sourceDir, setSourceDirState] = useState(() => localStorage.getItem("people_scan_source") || getDefaultSourceDir())
   const [scanResult, setScanResult] = useState<ScanResult | null>(null)
   const [lastScanTime, setLastScanTime] = useState<string | null>(null)
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null)
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const [showHint, dismissHint] = useFirstRunHint("people")
 
   const [selectedPerson, setSelectedPerson] = useState<PersonEntry | null>(null)
@@ -110,8 +108,8 @@ export default function PeoplePage() {
   }, [setCatalogPath, t])
 
   const setSourceDir = useCallback((value: string) => {
-    setSourceDirState(value); localStorage.setItem("people_scan_source", value); setEnabled(false)
-    localStorage.setItem("people_scan_enabled", "false"); setScanResult(null); setScanStatus(null); setLastScanTime(null); setCacheInfo(null); setError(null)
+    setSourceDirState(value); localStorage.setItem("people_scan_source", value); saveSourceDir(value, false)
+    setScanResult(null); setScanStatus(null); setLastScanTime(null); setCacheInfo(null); setError(null)
   }, [])
 
   const browseSourceDir = useCallback(async () => {
@@ -163,21 +161,20 @@ export default function PeoplePage() {
 
   useEffect(() => { if (selectedPerson?.source_paths[0]) fetchAge(selectedPerson.source_paths[0]) }, [selectedPerson, fetchAge])
 
-  const handleToggle = async (checked: boolean) => {
-    if (!checked) { setEnabled(false); localStorage.setItem("people_scan_enabled", "false"); if (pollingRef.current) clearInterval(pollingRef.current); return }
+  const handleScan = async () => {
     const normalizedSourceDir = sourceDir.trim()
-    if (!normalizedSourceDir) { setError(t("Please set a source directory first", "Bitte zuerst ein Quellverzeichnis festlegen")); setEnabled(false); localStorage.setItem("people_scan_enabled", "false"); return }
-    setEnabled(true); localStorage.setItem("people_scan_enabled", "true"); localStorage.setItem("people_scan_source", normalizedSourceDir); localStorage.setItem("people_scan_catalog", catalogPath)
+    if (!normalizedSourceDir) { setError(t("Please set a source directory first", "Bitte zuerst ein Quellverzeichnis festlegen")); return }
+    localStorage.setItem("people_scan_source", normalizedSourceDir); localStorage.setItem("people_scan_catalog", catalogPath); saveSourceDir(normalizedSourceDir)
     setLoading(true); setError(null); setCacheInfo(null)
     startProgress(t("Scanning for faces...", "Suche nach Gesichtern..."), 100)
     try {
       const result = await peopleScan({ source_dirs: [normalizedSourceDir], catalog_path: catalogPath || undefined, incremental: true, tolerance: 0.6 })
       updateProgress(100); setScanResult(result); setLastScanTime(new Date().toLocaleTimeString())
-      if (result.status === "backend_missing") { setEnabled(false); localStorage.setItem("people_scan_enabled", "false"); setError(result.next_action || t("Face recognition backend is not installed.", "Gesichtserkennungs-Backend ist nicht installiert.")); setCacheInfo(null); return }
+      if (result.status === "backend_missing") { setError(result.next_action || t("Face recognition backend is not installed.", "Gesichtserkennungs-Backend ist nicht installiert.")); setCacheInfo(null); return }
       setCacheInfo(t("Scan cached — next scan instant for unchanged files", "Scan gecached — nächster Scan sofort"))
       const status = await peopleScanStatus({ source_dirs: [normalizedSourceDir] }); setScanStatus(status)
       if (catalogPath) void loadCatalog()
-    } catch (e) { setEnabled(false); localStorage.setItem("people_scan_enabled", "false"); setError(friendlyPeopleError(e)) }
+    } catch (e) { setError(friendlyPeopleError(e)) }
     finally { setTimeout(() => finishProgress(), 500); setLoading(false) }
   }
 
@@ -297,10 +294,10 @@ export default function PeoplePage() {
                   <Input value={sourceDir} onChange={e => setSourceDir(e.target.value)} placeholder={t("Source directory for face scan", "Quellverzeichnis für Gesichtsscan")} className="text-xs h-8" />
                   <Button type="button" variant="outline" size="sm" className="h-8 text-xs shrink-0" onClick={browseSourceDir}>{t("Browse", "Durchsuchen")}</Button>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <Switch checked={enabled} onCheckedChange={handleToggle} disabled={_loading} />
-                  <span className="text-sm text-muted-foreground">{_loading ? t("Scanning...", "Scan läuft...") : enabled ? t("Scan enabled", "Scan aktiv") : t("Scan off", "Scan aus")}</span>
-                </div>
+                <Button type="button" size="sm" className="h-8 text-xs gap-1.5 shrink-0" onClick={handleScan} disabled={_loading || !sourceDir.trim()}>
+                  {_loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanFace className="h-3.5 w-3.5" />}
+                  {_loading ? t("Scanning...", "Scan läuft...") : t("Scan", "Scannen")}
+                </Button>
               </div>
               {(scanResult || scanStatus || lastScanTime || cacheInfo) && (
                 <div className="flex flex-wrap gap-1.5 text-xs">
@@ -365,7 +362,7 @@ export default function PeoplePage() {
                   </section>
                 )}
                 {namedPeople.length === 0 && unnamedPeople.length === 0 && (
-                  <EmptyState icon={Users} title={t("No people yet", "Noch keine Personen")} description={t("Scan photos with a catalog to recognize people.", "Fotos mit einem Katalog scannen, um Personen zu erkennen.")} action={<Button variant="outline" size="sm" onClick={() => handleToggle(true)}><UserPlus className="h-3.5 w-3.5 mr-1" />{t("Scan now", "Jetzt scannen")}</Button>} />
+                  <EmptyState icon={Users} title={t("No people yet", "Noch keine Personen")} description={t("Scan photos with a catalog to recognize people.", "Fotos mit einem Katalog scannen, um Personen zu erkennen.")} action={<Button variant="outline" size="sm" onClick={handleScan}><ScanFace className="h-3.5 w-3.5 mr-1" />{t("Scan now", "Jetzt scannen")}</Button>} />
                 )}
                 {/* Add person button */}
                 <button

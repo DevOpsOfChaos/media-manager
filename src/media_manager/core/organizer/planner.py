@@ -872,8 +872,6 @@ def _build_organize_dry_run_date_batched_impl(
 
         date_label = date_key if date_key != "unknown" else "Unknown date"
         _progress_msg(progress_callback, f"Processing {date_label} ({group_idx + 1}/{total_groups})...")
-        if progress:
-            progress.tick_count(group_idx, total_groups, f"Processing {date_label} ({group_idx + 1}/{total_groups})...")
 
         group_start_count = len(dry_run.entries)
 
@@ -1141,6 +1139,12 @@ def _build_organize_dry_run_date_batched_impl(
                 "batch_planned": batch_planned,
                 "total_planned_so_far": len(dry_run.entries),
             })
+        if progress:
+            progress.tick_count(
+                group_idx + 1,
+                total_groups,
+                f"Processed {date_label} ({group_idx + 1}/{total_groups})...",
+            )
         # Clear intermediate data to reduce memory
         group_files.clear()
 
