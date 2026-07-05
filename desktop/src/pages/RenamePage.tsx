@@ -307,7 +307,7 @@ export default function RenamePage() {
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Conflicts", "Konflikte")}</p>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-3 text-center">
-                  <p className="text-2xl font-bold text-muted-foreground">—</p>
+                  <p className="text-2xl font-bold text-destructive">{preview.error_count}</p>
                   <p className="text-[10px] text-muted-foreground mt-1">{t("Errors", "Fehler")}</p>
                 </div>
               </div>
