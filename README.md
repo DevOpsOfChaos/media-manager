@@ -188,6 +188,14 @@ cd desktop
 npm run tauri dev
 ```
 
+For a clean release rebuild and restart of the current checkout on Windows:
+
+```powershell
+.\restart.ps1
+```
+
+The command never falls back to an older executable when dependency synchronization or compilation fails.
+
 ### Linting
 ```powershell
 # Python

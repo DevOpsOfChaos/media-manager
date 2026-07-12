@@ -14,7 +14,7 @@
 - Never stop a process by name alone; require an exact executable-path match.
 - Never launch a pre-existing executable after a failed build.
 - Use the existing npm, Tauri, Cargo, and PowerShell tooling; add no dependency.
-- Default local Cargo compilation to one job unless `CARGO_BUILD_JOBS` is already set.
+- Default local Cargo compilation to two jobs unless `CARGO_BUILD_JOBS` is already set.
 - Do not add an updater or release-signing placeholder.
 
 ---
@@ -23,6 +23,7 @@
 
 **Files:**
 - Create: `restart.ps1`
+- Create: `tests/test_restart_script.ps1`
 - Modify: `README.md`
 
 **Interfaces:**
@@ -97,7 +98,7 @@ try {
 
     $env:MEDIA_MANAGER_PROJECT_ROOT = $root
     $env:MEDIA_MANAGER_PYTHON = $python
-    if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '1' }
+    if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
     $src = Join-Path $root 'src'
     $env:PYTHONPATH = if ($env:PYTHONPATH) { "$src;$env:PYTHONPATH" } else { $src }
     Invoke-Native $python @('-c', 'import media_manager')
@@ -154,6 +155,38 @@ try {
 } catch {
     Write-Error "Restart failed: $($_.Exception.Message)"
     exit 1
+}
+```
+
+Create `tests/test_restart_script.ps1` before `restart.ps1`; it must fail while the entrypoint is absent, then parse the implemented script and require path-scoped process discovery, the integrated Tauri command, the two-job default, and process launch:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$root = Split-Path -Parent $PSScriptRoot
+$scriptPath = Join-Path $root 'restart.ps1'
+if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+    throw "Restart entrypoint is missing: $scriptPath"
+}
+
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $scriptPath, [ref]$tokens, [ref]$errors
+)
+if ($errors.Count) { throw "restart.ps1 has parser errors: $($errors -join '; ')" }
+
+$source = $ast.Extent.Text
+foreach ($required in @(
+    'ExecutablePath',
+    "@('run', 'tauri', '--', 'build', '--no-bundle', '--ci')",
+    "if (-not `$env:CARGO_BUILD_JOBS) { `$env:CARGO_BUILD_JOBS = '2' }",
+    'Start-Process'
+)) {
+    if (-not $source.Contains($required)) {
+        throw "restart.ps1 is missing required contract: $required"
+    }
 }
 ```
 
