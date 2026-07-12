@@ -14,6 +14,7 @@
 - Never stop a process by name alone; require an exact executable-path match.
 - Never launch a pre-existing executable after a failed build.
 - Use the existing npm, Tauri, Cargo, and PowerShell tooling; add no dependency.
+- Default local Cargo compilation to one job unless `CARGO_BUILD_JOBS` is already set.
 - Do not add an updater or release-signing placeholder.
 
 ---
@@ -96,6 +97,7 @@ try {
 
     $env:MEDIA_MANAGER_PROJECT_ROOT = $root
     $env:MEDIA_MANAGER_PYTHON = $python
+    if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '1' }
     $src = Join-Path $root 'src'
     $env:PYTHONPATH = if ($env:PYTHONPATH) { "$src;$env:PYTHONPATH" } else { $src }
     Invoke-Native $python @('-c', 'import media_manager')
@@ -288,6 +290,7 @@ Run:
 
 ```powershell
 npm --prefix desktop run build
+$env:CARGO_BUILD_JOBS = '1'
 cargo check --manifest-path desktop/src-tauri/Cargo.toml
 git diff --check
 ```

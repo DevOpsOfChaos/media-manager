@@ -40,6 +40,8 @@ Add `restart.ps1` at the repository root so the entrypoint is discoverable and i
 
 The script uses native PowerShell and existing project commands only. It resolves all paths from `$PSScriptRoot`, uses strict error handling, and restores the original working directory in `finally`.
 
+Local Rust compilation defaults to `CARGO_BUILD_JOBS=1` when the caller has not supplied a value. This checkout reproduced Windows error 1455 under Cargo's parallel default and passed with one job. The environment variable remains an explicit performance calibration knob for machines that can sustain more parallel compiler processes.
+
 Process termination is path-scoped. It must not kill every process named `desktop`; it only stops processes whose executable path equals `desktop/src-tauri/target/release/desktop.exe` for this checkout. It waits for termination before starting the build because Windows may lock the running executable.
 
 The build command is the installed Tauri CLI's release build with bundling disabled. Bundling installers on every restart adds time without changing the executable being launched. Tauri still runs the configured frontend build before compiling the Rust shell.
